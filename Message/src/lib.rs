@@ -25,7 +25,8 @@ pub enum NPushStream {
     SureFriendReq(UserId),
     InviteGroupReq(UserId, GroupRef),
     SureGroupReq(UserId, GroupId),
-    // IntoGroup(UserId, GroupId)
+    RemoveUnitFromGroup(UserId, GroupId, UserId),
+    UpdateGroup(GroupId, Option<GroupHeader>)
 }
 
 #[derive(Deserialize, Serialize, Debug)]
@@ -34,13 +35,16 @@ pub enum NReqSigle {
     AddFriendReq(UserId),
     SureFriendReq(UserId),
     InviteGroupReq(UserId, GroupId),
-    SureGroupReq(GroupId)
+    SureGroupReq(GroupId),
+    RemoveUnitFromGroup(UserId, GroupId),
+    SetGroupUnitPermission(GroupId, UserId, GroupPermission),
+    DisbandGroup(GroupId),
+    RemoveSelfFromGroup(GroupId)
 }
 
 #[derive(Deserialize, Serialize, Debug)]
 pub enum NReq {
     GetUserFromUid(UserId),
-    GetAllUsers,
     Single(NReqSigle),
     CreateGroup(String),
     GetGroupFromId(GroupId)
@@ -49,15 +53,16 @@ pub enum NReq {
 
 #[derive(Deserialize, Serialize)]
 pub enum NReturnReq {
-    GetAllUsers(Vec<UserInfo>),
     GetUserFromUid(Option<UserRef>),
     CreateGroup(GroupRef),
     GetGroupFromId(Option<GroupHeader>)
 }
 
-pub trait GetFriendUid {
+pub trait MiniUser {
     fn get_friend(&self) -> Vec<UserId>;
     fn get_uid(&self) -> UserId;
+    fn get_ref(&self) -> UserRef;
+    fn get_name(&self) -> String;
 }
 
 #[derive(Deserialize, Serialize, Clone, Debug)]
@@ -98,14 +103,26 @@ impl UserInfo {
             self.group.push(group_ref);
         }
     }
+    pub fn remove_group(&mut self, gid: GroupId) {
+        println!("remove: {gid}");
+        if let Some(idx) = self.group.iter().position(|x| x.id == gid) {
+            self.group.remove(idx);
+        }
+    }
 }
 
-impl GetFriendUid for UserInfo {
+impl MiniUser for UserInfo {
     fn get_friend(&self) -> Vec<UserId> {
         self.friend.clone().into_iter().map(|x| x.uid).collect()
     }
     fn get_uid(&self) -> UserId {
         self.uid
+    }
+    fn get_ref(&self) -> UserRef {
+        self.to_ref()
+    }
+    fn get_name(&self) -> String {
+        self.name.clone()
     }
 }
 
@@ -134,24 +151,36 @@ impl PartialEq for UserRef {
     }
 }
 impl Eq for UserRef {}
-impl GetFriendUid for UserRef {
+impl MiniUser for UserRef {
     fn get_friend(&self) -> Vec<UserId> {
         self.friend.clone()
     }
     fn get_uid(&self) -> UserId {
         self.uid
     }
+    fn get_ref(&self) -> UserRef {
+        self.clone()
+    }
+    fn get_name(&self) -> String {
+        self.name.clone()
+    }
 }
-pub fn is_friend(user: &impl GetFriendUid, other: UserId) -> bool {
+pub enum IsFriend {
+    Yes,
+    No,
+    Eq
+}
+
+pub fn is_friend(user: &impl MiniUser, other: UserId) -> IsFriend {
+    if user.get_uid() == other {
+        return IsFriend::Eq
+    }
     for i in &user.get_friend() {
         if *i == other {
-            return true;
+            return IsFriend::Yes;
         }
     }
-    if user.get_uid() == other {
-        return true
-    }
-    false
+    IsFriend::No
 }
 
 impl PartialEq for UserInfo {
@@ -160,12 +189,14 @@ impl PartialEq for UserInfo {
     }
 }
 
-#[derive(Debug, Deserialize, Serialize, Clone, PartialEq, Eq)]
+#[derive(Debug, Deserialize, Serialize, Clone, PartialEq, Eq, PartialOrd)]
 pub enum GroupPermission {
     Chat,
     Administrator,
     All
 }
+
+
 
 #[derive(Debug, Deserialize, Serialize, Clone)]
 pub struct GroupHeader {
@@ -185,6 +216,17 @@ impl GroupHeader {
         GroupRef {
             name: self.name.clone(),
             id: self.id.clone()
+        }
+    }
+    pub fn find_user_unit(&self, uid: UserId) -> Option<GroupUnit> {
+        if let Some(u) = self.user.iter().find(|x| x.user.uid == uid) {
+            return Some(u.clone())
+        }
+        None
+    }
+    pub fn remov_unit(&mut self, uid: UserId) {
+        if let Some(idx) = self.user.iter().position(|x| x.user.uid == uid) {
+            self.user.remove(idx);
         }
     }
 }

@@ -1,16 +1,16 @@
 use std::sync::{Arc, Mutex};
 
-use Message::{ChatMessage, GroupHeader, TargetAddress, UserId, UserInfo, UserRef, is_friend};
+use Message::{ChatMessage, GroupHeader, GroupPermission, TargetAddress, UserId, UserInfo, UserRef};
 use iced::{Task, widget};
 use crate::state::{RMessage, UXD};
-use crate::user_card::{RecordManagement, chat_text, user_card};
+use crate::user_card::{RecordManagement, chat_text, user_group_card};
 
 
 #[derive(Clone, Debug)]
 pub enum MMainChat {
 	WhenChatMessageType(String),
 	WhenGroupMessageType(String),
-	Send(TargetAddress, String)
+	Send(TargetAddress, String),
 }
 
 #[derive(Debug)]
@@ -89,13 +89,21 @@ impl ChatWith {
 		let user = self.talk_group.lock().unwrap().user.clone();
 		let name = self.talk_group.lock().unwrap().name.clone();
 		let smsg = record.get_group_chat(id);
+		let gid = self.talk_group.lock().unwrap().id;
 		for m in smsg {
 			msg.push(chat_text(m.clone(), m.sender.uid == self.uid, &self.uxd));
 		}
 		let mut gucard = Vec::new();
-		for i in &user {
-			gucard.push(user_card(i.clone().user, is_friend(&self.yo.lock().unwrap().clone(), i.clone().user.uid), &self.uxd));
+		let per = self.talk_group.lock().unwrap().find_user_unit(self.uid);
+		if let Some(p) = &per {
+			for i in &user {
+				gucard.push(user_group_card(gid, p.clone().permission, i.clone(), self.yo.lock().unwrap().clone().to_ref(), &self.uxd));
+			}
 		}
+		// let p = 
+		let remove = (per.unwrap().permission == GroupPermission::All)
+			.then(|| widget::container(widget::button("解散群聊").on_press(RMessage::MainView(crate::main_view::MMainView::RemoveGroup(self.talk_group.lock().unwrap().id))).style(widget::button::danger)).width(iced::Fill).align_x(iced::Right))
+			.unwrap_or_else(|| widget::container(widget::button("退出群聊").style(widget::button::danger).on_press(RMessage::MainView(crate::main_view::MMainView::QuitFromGroup(self.talk_group.lock().unwrap().id)))).width(iced::Fill).align_x(iced::Right));
 		widget::row![
 			widget::column![
 				widget::text(name).size(self.uxd.subtile_font_size),
@@ -113,6 +121,7 @@ impl ChatWith {
 				widget::scrollable(
 					widget::column(gucard).spacing(self.uxd.content_space)
 				).height(iced::Fill),
+				remove,
 				widget::button("添加新成员").width(iced::Fill).on_press(RMessage::MainView(crate::main_view::MMainView::ShowSelectUserMessageBox))
 			].width(iced::FillPortion(1))
 		].padding(self.uxd.view_padding).spacing(self.uxd.content_space).into()

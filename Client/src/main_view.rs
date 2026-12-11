@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 use std::sync::mpsc::{self, Receiver, Sender, channel};
 use std::thread;
 use iced::{widget, Task};
-use Message::{ChatMessage, FromAddress, GroupHeader, GroupRef, LoginReqState, LoginRequest, NPushStream, NReq, NReturnReq, ReturnNLoginReq, TargetAddress, UserId, UserInfo, UserRef, send, send_receive};
+use Message::{ChatMessage, FromAddress, GroupHeader, GroupId, GroupRef, LoginReqState, LoginRequest, NPushStream, NReq, NReqSigle, NReturnReq, ReturnNLoginReq, TargetAddress, UserId, UserInfo, UserRef, send, send_receive};
 use crate::main_chat_with_page::{ChatWith, MMainChat};
 use crate::main_req_page::{CardMode, CardUnit, ReqFriendPage, ReqFriendPageData};
 use crate::main_search_page::{MMainSearchPage, SearchPage};
@@ -39,7 +39,9 @@ pub enum MMainView {
     WhenGroupNameType(String),
     MUserSelect(MMainUserSelect),
     ShowSelectUserMessageBox,
-    WhenSelectUserDone
+    WhenSelectUserDone,
+    RemoveGroup(GroupId),
+    QuitFromGroup(GroupId)
 }
 
 #[derive(Debug)]
@@ -48,8 +50,9 @@ struct DataUnion {
     record: Arc<Mutex<RecordManagement>>
 }
 
-enum MainScrDown {
-    Msg(UserId)
+enum MainViewInteraction {
+    UserChatDown(UserId),
+    GoPage(Page)
 }
 
 impl DataUnion {
@@ -77,10 +80,11 @@ pub struct MainView {
     chat_with_page: ChatWith,
     recv: Option<Receiver<NPushStream>>,
     user_name: String,
-    chat_msg_recv: Option<Receiver<MainScrDown>>,
+    chat_msg_recv: Option<Receiver<MainViewInteraction>>,
     group_name: String,
     show_create_group_msg: bool,
-    user_select_popup: UserSelect
+    user_select_popup: UserSelect,
+    uid: UserId
 }
 
 
@@ -125,7 +129,8 @@ impl MainView {
             chat_msg_recv: None,
             group_name: String::new(),
             show_create_group_msg: false,
-            user_select_popup: UserSelect::new(uxd)
+            user_select_popup: UserSelect::new(uxd),
+            uid: 0
         }
     }
     fn create_group_msg(&self) -> iced::Element<'_, RMessage> {
@@ -290,6 +295,18 @@ impl MainView {
                 }
                 Task::none()
             }
+            MMainView::RemoveGroup(gid) => {
+                if let Some(tcp) = &mut self.req_stream {
+                    send(tcp, NReq::Single(Message::NReqSigle::DisbandGroup(gid)));
+                }
+                Task::none()
+            }
+            MMainView::QuitFromGroup(gid) => {
+                if let Some(tcp) = &mut self.req_stream {
+                    send(tcp, NReq::Single(Message::NReqSigle::RemoveSelfFromGroup(gid)));
+                }
+                Task::none()
+            }
         }
     }
     pub fn try_connect_push_stream(&mut self) -> Task<RMessage> {
@@ -369,6 +386,17 @@ impl MainView {
                     }
                 }
             }
+            MUserCard::RemoveUnitFromGroup(unit, gid) => {
+                if let Some(req) = &mut self.req_stream {
+                    send(req, NReq::Single(NReqSigle::RemoveUnitFromGroup(unit, gid)));
+                }
+            }
+            MUserCard::SetGroupUnitAdministrator(gid, uis, s) => {
+                if let Some(tcp) = &mut self.req_stream {
+                    let msg = s.then(|| Message::GroupPermission::Administrator).unwrap_or_else(|| Message::GroupPermission::Chat);
+                    send(tcp, NReq::Single(Message::NReqSigle::SetGroupUnitPermission(gid, uis, msg)));
+                }
+            }
         }
         Task::none()
     }
@@ -380,10 +408,10 @@ impl MainView {
             self.search_page.user_info = x.clone();
             self.user_name = x.lock().unwrap().name.clone();
             self.chat_with_page.take_user(x.clone());
+            self.uid = x.lock().unwrap().uid;
         }
         let (sender, recv) = mpsc::channel();
         self.recv = Some(recv);
-        // let mut push = self.push_stream.take().unwrap();
         let mut reader = self.push_reader.take().unwrap();
         thread::spawn(move || {
             loop {
@@ -414,10 +442,16 @@ impl MainView {
     pub fn tick(&mut self) -> Task<RMessage> {
         if let Some(recv) = &self.chat_msg_recv {
             if let Ok(m) = recv.try_recv() {
-                let MainScrDown::Msg(u) = m;
-                if let Page::ChatWith(nu) = &self.page {
-                    if u == nu.uid {
-                        return self.chat_with_page.chat_slide_down()
+                match m {
+                    MainViewInteraction::UserChatDown(u) => {
+                        if let Page::ChatWith(nu) = &self.page {
+                            if u == nu.uid {
+                                return self.chat_with_page.chat_slide_down()
+                            }
+                        }
+                    }
+                    MainViewInteraction::GoPage(p) => {
+                        return Task::done(RMessage::MainView(MMainView::GoPage(p)));
                     }
                 }
             }
@@ -434,7 +468,20 @@ impl MainView {
         }
         None
     }
-    fn sync(mut req: TcpStream, recv: Receiver<NPushStream>, data_union: Arc<DataUnion>, user: Arc<Mutex<UserInfo>>, send: Sender<MainScrDown>, talk_group: Arc<Mutex<GroupHeader>>) {
+    fn update_group(req: &mut TcpStream, g: GroupId, talk_group: Arc<Mutex<GroupHeader>>) -> Option<GroupHeader> {
+        let ret = send_receive(req, NReq::GetGroupFromId(g));
+            let ret: NReturnReq = serde_json::from_str(ret.as_str()).unwrap();
+            if let NReturnReq::GetGroupFromId(x) = ret {
+                if x.is_some() {
+                    if talk_group.lock().unwrap().id == g {
+                        *talk_group.lock().unwrap() = x.clone().unwrap();
+                    }
+                }
+                return x;
+            }
+            None
+    }
+    fn sync(mut req: TcpStream, recv: Receiver<NPushStream>, data_union: Arc<DataUnion>, user: Arc<Mutex<UserInfo>>, send: Sender<MainViewInteraction>, talk_group: Arc<Mutex<GroupHeader>>) {
         loop {
             if let Ok(m) = recv.recv() {
                 dbg!(&m);
@@ -453,15 +500,13 @@ impl MainView {
                     NPushStream::SureFriendReq(u) => {
                         if let Some(ur) = Self::get_user_ref(&mut req, u) {
                             user.lock().unwrap().add_friend(ur);
-                            println!("Add Fr");
                         }
                     }
                     NPushStream::Send(u, m) => {
-                        println!("Get message: {}", m);
                         match u {
                             FromAddress::User(mu) => {
                                 data_union.record.lock().unwrap().push_message(mu, m);
-                                send.send(MainScrDown::Msg(mu)).unwrap();
+                                send.send(MainViewInteraction::UserChatDown(mu)).unwrap();
                             }
                             FromAddress::Group(gi, _mu) => {
                                 data_union.record.lock().unwrap().push_group_message(gi, m);
@@ -482,16 +527,30 @@ impl MainView {
                         }
                     }
                     NPushStream::SureGroupReq(s, g) => {
-                        let ret = send_receive(&mut req, NReq::GetGroupFromId(g));
-                        let ret: NReturnReq = serde_json::from_str(ret.as_str()).unwrap();
-                        if let NReturnReq::GetGroupFromId(x) = ret {
-                            if x.is_some() {
-                                if user.lock().unwrap().uid == s {
-                                    user.lock().unwrap().add_group(x.clone().unwrap().to_ref());
-                                }
-                                if talk_group.lock().unwrap().id == g {
-                                    *talk_group.lock().unwrap() = x.unwrap();
-                                }
+                        let grh = Self::update_group(&mut req, g, talk_group.clone());
+                        if grh.is_some() {
+                            if user.lock().unwrap().uid == s {
+                                user.lock().unwrap().add_group(grh.clone().unwrap().to_ref());
+                            }
+                        }
+                    }
+                    NPushStream::RemoveUnitFromGroup(remove_unit, gid, _remover) => {
+                        if remove_unit == user.lock().unwrap().uid {
+                            user.lock().unwrap().remove_group(gid);
+                            send.send(MainViewInteraction::GoPage(Page::Group)).unwrap();
+                            // TODO: 为被删除者添加ReqPage信息
+                        }
+                        Self::update_group(&mut req, gid, talk_group.clone());
+                    }
+                    NPushStream::UpdateGroup(gid, gh) => {
+                        if let Some(g) = gh {
+                            if talk_group.lock().unwrap().id == g.id {
+                                *talk_group.lock().unwrap() = g.clone();
+                            }
+                        } else {
+                            if talk_group.lock().unwrap().id == gid {
+                                user.lock().unwrap().remove_group(gid);
+                                send.send(MainViewInteraction::GoPage(Page::Group)).unwrap();
                             }
                         }
                     }

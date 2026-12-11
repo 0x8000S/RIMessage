@@ -1,5 +1,5 @@
-use Message::{GroupRef, UserId, UserRef, ChatMessage, GroupId};
-use iced::widget;
+use Message::{ChatMessage, GroupId, GroupPermission, GroupRef, GroupUnit, IsFriend, MiniUser, UserId, UserRef, is_friend};
+use iced::widget::{self, row};
 use crate::state::{RMessage::{self, UserCard}, UXD};
 use std::collections::HashMap;
 
@@ -10,20 +10,36 @@ pub enum MUserCard {
     SureFriend(UserRef),
     ReqFriendNone(UserRef),
     ReqIntoGroupNone(UserRef),
-    SureGroup(GroupRef)
+    SureGroup(GroupRef),
+	RemoveUnitFromGroup(UserId, GroupId),
+	SetGroupUnitAdministrator(GroupId, UserId, bool)
 }
 
-pub fn user_card(user: UserRef, friend: bool, uxd: &UXD) -> iced::Element<'_, RMessage> {
-    let ruser = user.clone();
+fn is_friend_opt<T: MiniUser>(user: T, friend: UserRef) -> widget::Container<'static, RMessage> {
+	let uid = user.get_uid();
+	let opt = match is_friend(&user, friend.uid) {
+		IsFriend::Yes => {
+			widget::container(widget::button("聊天").on_press(RMessage::UserCard(MUserCard::ChatWith(user.get_ref()))))
+		}
+		IsFriend::No => {
+			widget::container(widget::button("添加好友").on_press(RMessage::UserCard(MUserCard::AddFriend(uid))))
+		}
+		IsFriend::Eq => {
+			widget::container(widget::space())
+		}
+	};
+	opt
+}
+
+pub fn user_card<T: MiniUser + Clone>(user: T, friend: UserRef, uxd: &UXD) -> iced::Element<'_, RMessage> {
+    let opt = is_friend_opt(user.clone(), friend);
     widget::container(
 widget::row![
             widget::column![
-                widget::text(user.name).size(uxd.subtile_font_size),
-                widget::text(format!("UID: {}", user.uid)),
+                widget::text(user.get_name()).size(uxd.subtile_font_size),
+                widget::text(format!("UID: {}", user.get_uid())),
                 ].spacing(uxd.content_space).padding(uxd.view_padding),
-            widget::container(friend
-                .then(|| widget::button("聊天").on_press(RMessage::UserCard(MUserCard::ChatWith(ruser.clone()))))
-                .unwrap_or_else(|| widget::button("添加好友").on_press(RMessage::UserCard(MUserCard::AddFriend(user.uid))))).padding(uxd.view_padding).width(iced::Fill).align_x(iced::Right)
+            widget::container(opt).padding(uxd.view_padding).width(iced::Fill).align_x(iced::Right)
             ].align_y(iced::Center),
         ).width(iced::Fill).style(widget::container::rounded_box).into()
 }
@@ -62,6 +78,59 @@ widget::row![
             ).padding(uxd.view_padding).width(iced::Fill).align_x(iced::Right)
             ].align_y(iced::Center),
         ).width(iced::Fill).style(widget::container::rounded_box).into()
+}
+
+pub fn user_group_card(group_id: GroupId, per: GroupPermission, unit: GroupUnit, me: UserRef, uxd: &UXD) -> iced::Element<'_, RMessage> {
+	let moveout = widget::button("踢出").style(widget::button::danger).on_press(RMessage::UserCard(MUserCard::RemoveUnitFromGroup(unit.user.uid, group_id)));
+	let opt = is_friend_opt(unit.user.clone(), me.clone());
+	let perw = match per {
+		GroupPermission::All => {
+			widget::container(widget::column![
+				widget::toggler(unit.permission==GroupPermission::Administrator).label("管理员").on_toggle(move |x| RMessage::UserCard(MUserCard::SetGroupUnitAdministrator(group_id, unit.user.uid, x))),
+				moveout
+				].align_x(iced::Center))
+		}
+		GroupPermission::Administrator => {
+			if unit.permission == GroupPermission::All {
+				widget::container(
+				widget::space()
+				)
+			} else {
+				widget::container(
+				widget::column![
+					moveout
+					].align_x(iced::Right)
+				)
+			}
+			
+		}
+		GroupPermission::Chat => {
+			widget::container(widget::column![
+				widget::space()
+				])
+		}
+	};
+	let z = if unit.user.uid == me.uid {
+		widget::container(widget::space())
+	} else {
+		widget::container(perw)
+	};
+    widget::container(
+widget::row![
+			widget::column![
+				widget::text(unit.user.name).size(uxd.subtile_font_size),
+				widget::text(format!("UID: {}", unit.user.uid)),
+				].spacing(uxd.content_space).padding(uxd.view_padding),
+			widget::container(
+				row(
+					[
+						widget::container(opt).into(),
+						widget::container(z).into()
+					]
+				).spacing(uxd.content_space)
+			)
+		].spacing(uxd.content_space).align_y(iced::Center),
+	).width(iced::Fill).style(widget::container::rounded_box).into()
 }
 
 #[derive(Debug)]

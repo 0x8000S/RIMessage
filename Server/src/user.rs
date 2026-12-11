@@ -45,9 +45,6 @@ impl UserManagement {
             None
         }
     }
-    pub fn get_all_users(&mut self) -> Vec<UserInfo> {
-        self.user.clone()
-    }
     pub fn change_friend(&mut self, p: UserId, c: UserId, state: bool) {
         if let Some(a) = self.find_user_ref(c) {
             if let Some(b) = self.find_user_ref(p) {
@@ -119,13 +116,36 @@ impl UserManagement {
         None
     }
     pub fn remove_group(&mut self, group: GroupId) {
+        let grouph = self.get_mut_group(group);
+        if let Some(gr) = grouph.cloned() {
+            for u in gr.user {
+                if let Some(ur) = self.get_mut_user(u.user.uid) {
+                    ur.remove_group(group);
+                }
+            }
+        }
         if let Some(idx) = self.group.iter().position(|x| x.id == group) {
+
             self.group.remove(idx);
+        }
+    }
+    pub fn remove_unit_from_group(&mut self, uid: UserId, group: GroupId) {
+        if let Some(idx) = self.get_mut_group(group) {
+            idx.remov_unit(uid);
+        }
+        if let Some(u) = self.get_mut_user(uid) {
+            u.remove_group(group);
         }
     }
     pub fn get_group(&self, group: GroupId) -> Option<GroupHeader> {
         if let Some(gr) = self.group.iter().find(|x| x.id == group) {
             return Some(gr.clone())
+        }
+        None
+    }
+    pub fn get_mut_group(&mut self, group: GroupId) -> Option<&mut GroupHeader> {
+        if let Some(gr) = self.group.iter_mut().find(|x| x.id == group) {
+            return Some(gr)
         }
         None
     }

@@ -486,6 +486,7 @@ impl MainView {
             if let Ok(m) = recv.recv() {
                 dbg!(&m);
                 match m {
+                    _ => {}
                     NPushStream::AddFriendReq(u) => {
                         if let Some(ur) = Self::get_user_ref(&mut req, u) {
                             if data_union.req_wait_list.lock().unwrap().wait_list.iter().find(|x| x.mode == CardMode::ReqFriend && x.user.uid == u).is_none() {

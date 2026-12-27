@@ -1,14 +1,14 @@
 # RIMessage [开发中]
 
-当前进度: `R3.0测试通过-群组的进、出与权限（退群 / 解散 /权限调整）`
+当前进度: `R4.0 —R3Client 追平 iced 客户端，群管理完整可用`
 
 > ⚠️ **客户端冻结公告**
 >
 > 自 **R3.0** 起，基于 **iced** 的客户端进入**冻结维护**：
 > 不再添加新功能，只修复影响使用的缺陷。
 >
-> 后续开发转向基于 **CPUI** 的新客户端 **RCMessage**（进行中）。
-> 现有的 iced 客户端会一直保留，直到 RCMessage 达到可用状态。
+> 后续开发转向基于 **CPUI** 的新客户端 **R3Client**（可用）。
+> 现有的 iced 客户端会一直保留，直到R3Client 达到可用状态。
 
 为了方便您对整个项目的流程架构的有一个大体理解，我使用了 **DeepSeek** 生成了以下图表来辅助理解
 
@@ -418,53 +418,7 @@ sequenceDiagram
 
 这样设计的好处是：**断开的检测和资源的释放是解耦的**。`req_thread` 只负责上报“我结束了”，`OnlinePool` 负责“删除注册”。即使 `req_thread` 和 `message_stream` 跑在不同的时间线上，也不会遗漏。
 
----
-
-## 9. 客户端 UI 消息路由
-
-```mermaid
-flowchart LR
-    subgraph RMsg[RMessage]
-        LV[LoginView<br/>MLoginView]
-        MV[MainView<br/>MMainView]
-        CW[ChatWith<br/>MMainChat]
-        RQ[ReqFriendPage<br/>MReqFriendPage]
-        SP[SearchPage<br/>MMainSearchPage]
-        UV[UserCard<br/>MUserCard]
-        PV[PopupView<br/>MPopupView]
-    end
-
-    APP[RIMessage::update] -->|转发| LV
-    APP -->|转发| MV
-    APP -->|转发| UV
-    APP -->|转发| PV
-    MV -->|转发| CW
-    MV -->|转发| RQ
-    MV -->|转发| SP
-
-    LV -.登录成功.-> APP
-    APP -.切换 View::Main.-> MV
-    MV -.弹窗.-> PV
-    UV -.加好友 / 聊天.-> MV
-    CW -.发送消息.-> MV
-```
-
-**解释**：客户端用**嵌套消息**做组件间通信。
-
-`RMessage` 是顶层枚举，每个变体装着一个子组件的消息枚举。`RIMessage::update` 本身不做业务，只做转发——`MainView` 再把消息二次转发给 `ChatWith`、`ReqFriendPage` 等子页面。
-
-**群聊页面 `ChatWith` 有两套状态**：`talk_user` 管单聊，`talk_group` 管群聊。输入框、发送按钮、滚动区都各有一套。
-
-**唯一的例外是 `talk_group`**：它是 `Arc<Mutex<GroupHeader>>`，同时被 UI 线程和推送线程持有。
-
-- UI 线程：每次渲染前读一次（拿群名、成员列表、聊天记录的 key）
-- 推送线程：收到 `SureGroupReq` 后，**如果当前打开的就是这个群**，直接覆盖它
-
-这样就避免了「成员列表是打开群那一刻的快照」——有人入群时，界面会自动刷新，不需要重新点开群。
-
----
-
-## 10. 完整系统数据流（含群组）
+## 9. 完整系统数据流（含群组）
 
 ```mermaid
 flowchart TB
@@ -522,7 +476,7 @@ flowchart TB
 
 ---
 
-## 11. 群组消息分发（fan-out）
+## 10. 群组消息分发（fan-out）
 
 ```mermaid
 sequenceDiagram

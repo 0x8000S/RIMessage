@@ -5,7 +5,7 @@ use std::sync::{mpsc, Mutex, Arc};
 use std::thread;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
-use Message::{ChatMessage, FromAddress, GroupHeader, GroupId, GroupPermission, GroupRef, NPushStream, NReq, NReqSigle, NReturnReq, TargetAddress, UserId, receive, send};
+use Message::{ChatMessage, FromAddress, GroupHeader, GroupId, GroupMember, GroupPermission, GroupRef, NPushStream, NReq, NReqSigle, NReturnReq, TargetAddress, UserId, receive, send};
 use crate::connect_instance::PushCIMessage::SystemReq;
 use crate::user::UserManagement;
 
@@ -158,6 +158,12 @@ impl OnlinePool {
                     ReqCIMessage::ReqUpdateGroup(gid, us, gh) => {
                         self.useres_send(us, CIMessage::Push(PushCIMessage::ReqUpdateGroup(gid, gh)));
                     }
+                    ReqCIMessage::ReqRemoveFriend(sender, target) => {
+                        self.send_push_msg(target, CIMessage::Push(PushCIMessage::ReqRemoveFriend(sender)));
+                    }
+                    ReqCIMessage::IntoGroupReq(resquester, group_ref) => {
+                        self.send_push_msg(group_ref.boss, CIMessage::Push(PushCIMessage::IntoGroupReq(resquester, group_ref)));
+                    }
                 }
             }
         }
@@ -182,24 +188,28 @@ pub enum PushCISystemReq {
 #[derive(Debug, Clone)]
 pub enum PushCIMessage {
     Send(FromAddress, ChatMessage),
-    ReqAddFriend(u64),
-    ReqSureFriend(u64),
-    ReqInviteGroup(u64, GroupRef),
+    ReqAddFriend(UserId),
+    ReqSureFriend(UserId),
+    ReqInviteGroup(UserId, GroupRef),
     SystemReq(PushCISystemReq),
     ReqSureGroup(UserId, GroupId),
     ReqRemoveUnitFromGroup(UserId, GroupId, UserId),
-    ReqUpdateGroup(GroupId, Option<GroupHeader>)
+    ReqUpdateGroup(GroupId, Option<GroupHeader>),
+    ReqRemoveFriend(UserId),
+    IntoGroupReq(UserId,  GroupRef)
 }
 
 #[derive(Debug, Clone)]
 pub enum ReqCIMessage {
-    Send(UserId, TargetAddress, ChatMessage),
-    ReqAddFriend(UserId, UserId),
-    ReqSureFriend(UserId, UserId),
-    ReqInviteGroup(UserId, UserId, GroupRef),
-    ReqSureGroup(UserId, GroupId),
-    ReqRemoveUnitFromGroup(UserId, GroupId, UserId),
-    ReqUpdateGroup(GroupId, Vec<u64>, Option<GroupHeader>)
+    Send(UserId, TargetAddress, ChatMessage), // 发送者 目标地址 信息
+    ReqAddFriend(UserId, UserId), // 请求人 被请求者
+    ReqSureFriend(UserId, UserId), // UID UID
+    ReqInviteGroup(UserId, UserId, GroupRef), // 邀请者 被邀请者 群引用
+    ReqSureGroup(UserId, GroupId), // 请求人 GID
+    ReqRemoveUnitFromGroup(UserId, GroupId, UserId), // 被删除者 GID 删除者
+    ReqUpdateGroup(GroupId, Vec<u64>, Option<GroupHeader>), // GID 群成员 群头
+    ReqRemoveFriend(UserId, UserId), // 被删除者 删除者
+    IntoGroupReq(UserId, GroupRef) // 请求人 群主
 }
 
 #[derive(Debug, Clone)]
@@ -293,6 +303,8 @@ impl ConnectInstance {
                     send(tcp_stream, NPushStream::RemoveUnitFromGroup(remove_unit, gid, remover));
                 }
                 PushCIMessage::ReqUpdateGroup(gid, gh) => send(tcp_stream, NPushStream::UpdateGroup(gid, gh)),
+                PushCIMessage::ReqRemoveFriend(uid) => send(tcp_stream, NPushStream::RemoveFriend(uid)),
+                PushCIMessage::IntoGroupReq(resquester, group_ref) => send(tcp_stream, NPushStream::IntoGroupReq(resquester, group_ref)),
             }
         }
     }        
@@ -302,7 +314,13 @@ impl ConnectInstance {
             if ret == "OVER".to_string() {
                 return;
             }
-            let ret: NReq = serde_json::from_str(ret.as_str()).unwrap();
+            let ret: NReq = match serde_json::from_str(ret.as_str()) {
+                Ok(r) => r,
+                Err(_) => {
+                    sender.send(CIMessage::Close(uid)).unwrap();
+                    return;
+                }
+            };
             match ret {
                 NReq::GetUserFromUid(u) => {
                     send(&mut tcp_stream, 
@@ -315,6 +333,22 @@ impl ConnectInstance {
                 NReq::CreateGroup(n) => {
                     let idx = usm.lock().unwrap().create_group(uid, n);
                     send(&mut tcp_stream, NReturnReq::CreateGroup(idx));
+                }
+                NReq::GetGroupRefFromId(gid) => {
+                    send(&mut tcp_stream, NReturnReq::GetGroupRefFromId(usm.lock().unwrap().get_group_ref(gid)));
+                }
+                NReq::GetGroupMember(gid) => {
+                    let sendmsg = {if let Some(gh) = usm.lock().unwrap().get_group(gid) {
+                        NReturnReq::GetGroupMember(Some(
+                            GroupMember {
+                                id: gid,
+                                member: gh.user
+                            }
+                        ))
+                    } else {
+                        NReturnReq::GetGroupMember(None)
+                    }};
+                    send(&mut tcp_stream, sendmsg);
                 }
                 NReq::Single(x) => match x {
                     NReqSigle::Send(u, c) => {
@@ -369,7 +403,12 @@ impl ConnectInstance {
                                     continue;
                                 }
                                 usm.lock().unwrap().change_unit_permission(gid, usi, per);
-                                sender.send(CIMessage::Req(ReqCIMessage::ReqUpdateGroup(gid, usm.lock().unwrap().get_group_member(gid).unwrap(), Some(usm.lock().unwrap().get_group(gid).unwrap())))).unwrap();
+                                let member = usm.lock().unwrap().get_group_member(gid).unwrap();
+                                let group = usm.lock().unwrap().get_group(gid).unwrap();
+                                sender.send(CIMessage::Req(ReqCIMessage::ReqUpdateGroup(
+                                    gid, member, 
+                                    Some(group)))
+                                ).unwrap();
                             }
                         }
                     }
@@ -391,6 +430,15 @@ impl ConnectInstance {
                             }
                             usm.lock().unwrap().remove_unit_from_group(uid, gid);
                             sender.send(CIMessage::Req(ReqCIMessage::ReqRemoveUnitFromGroup(uid, gid, uid))).unwrap();
+                        }
+                    }
+                    NReqSigle::RemoveFriend(remove) => {
+                        usm.lock().unwrap().change_friend(uid, remove, false);
+                        sender.send(CIMessage::Req(ReqCIMessage::ReqRemoveFriend(uid, remove))).unwrap();
+                    }
+                    NReqSigle::IntoGroupReq(requester, group_ref) => {
+                        if let Some(_) = usm.lock().unwrap().get_group_ref(group_ref.id) {
+                            sender.send(CIMessage::Req(ReqCIMessage::IntoGroupReq(requester, group_ref))).unwrap();
                         }
                     }
                 }
@@ -426,9 +474,12 @@ impl ObserverPool {
         token
     }
     pub fn find_observer(&mut self, uid: u64) -> Option<&mut ObserveConnectionInstance> {
-        let ret = self.observer_pool.get_mut(&uid).unwrap();
+        let ret = self.observer_pool.get_mut(&uid);
         match ret {
-            Some(v) => Some(v),
+            Some(op) => match op {
+                Some(v) => Some(v),
+                None => None
+            }
             None => None
         }
     }

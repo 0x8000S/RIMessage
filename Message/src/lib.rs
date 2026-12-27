@@ -2,12 +2,13 @@ use std::error::Error;
 use std::fmt::{Display, Formatter, Debug};
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpStream;
+// use std::sync::s
 use serde::{Deserialize, Serialize};
 
 pub type GroupId = u64;
 pub type UserId = u64;
 
-#[derive(Deserialize, Serialize, Debug, Clone)]
+#[derive(Deserialize, Serialize, Debug, Clone, PartialEq)]
 pub enum TargetAddress {
     User(UserId),
     Group(GroupId)
@@ -26,7 +27,9 @@ pub enum NPushStream {
     InviteGroupReq(UserId, GroupRef),
     SureGroupReq(UserId, GroupId),
     RemoveUnitFromGroup(UserId, GroupId, UserId),
-    UpdateGroup(GroupId, Option<GroupHeader>)
+    UpdateGroup(GroupId, Option<GroupHeader>),
+    RemoveFriend(UserId),
+    IntoGroupReq(UserId, GroupRef)
 }
 
 #[derive(Deserialize, Serialize, Debug)]
@@ -39,7 +42,9 @@ pub enum NReqSigle {
     RemoveUnitFromGroup(UserId, GroupId),
     SetGroupUnitPermission(GroupId, UserId, GroupPermission),
     DisbandGroup(GroupId),
-    RemoveSelfFromGroup(GroupId)
+    RemoveSelfFromGroup(GroupId),
+    RemoveFriend(UserId),
+    IntoGroupReq(UserId, GroupRef),
 }
 
 #[derive(Deserialize, Serialize, Debug)]
@@ -47,7 +52,9 @@ pub enum NReq {
     GetUserFromUid(UserId),
     Single(NReqSigle),
     CreateGroup(String),
-    GetGroupFromId(GroupId)
+    GetGroupFromId(GroupId),
+    GetGroupRefFromId(GroupId),
+    GetGroupMember(GroupId)
 }
 
 
@@ -55,7 +62,33 @@ pub enum NReq {
 pub enum NReturnReq {
     GetUserFromUid(Option<UserRef>),
     CreateGroup(GroupRef),
-    GetGroupFromId(Option<GroupHeader>)
+    GetGroupFromId(Option<GroupHeader>),
+    GetGroupRefFromId(Option<GroupRef>),
+    GetGroupMember(Option<GroupMember>)
+}
+
+#[derive(Deserialize, Serialize)]
+pub struct GroupMember {
+    pub id: GroupId,
+    pub member: Vec<GroupUnit>
+}
+
+impl Default for GroupMember {
+    fn default() -> Self {
+        Self {
+            id: 0,
+            member: Vec::new()
+        }
+    }
+}
+
+impl GroupMember {
+    pub fn new() -> Self {
+        Self {
+            id: 0,
+            member: Vec::new()
+        }
+    }
 }
 
 pub trait MiniUser {
@@ -78,6 +111,11 @@ impl UserInfo {
     pub fn add_friend(&mut self, user_ref: UserRef) {
         if !self.friend.contains(&user_ref) {
             self.friend.push(user_ref);
+        }
+    }
+    pub fn remove_friend_uid(&mut self, uid: UserId) {
+        if let Some(idx) = self.friend.iter().position(|x| x.uid == uid) {
+            self.friend.remove(idx);
         }
     }
     pub fn remove_friend(&mut self, user_ref: UserRef) {
@@ -107,6 +145,31 @@ impl UserInfo {
         println!("remove: {gid}");
         if let Some(idx) = self.group.iter().position(|x| x.id == gid) {
             self.group.remove(idx);
+        }
+    }
+    pub fn get_mut_group(&mut self, gid: GroupId) -> Option<&mut GroupRef> {
+        if let Some(g) = self.group.iter_mut().find(|x| x.id == gid) {
+            Some(g)
+        } else {
+            None
+        }
+    }
+    pub fn remove_unit_from_group(&mut self, group: GroupId, unit: UserId) {
+        if let Some(g) = self.get_mut_group(group) {
+            let idx = g.user.iter().position(|x| *x == unit);
+            if idx.is_some() {
+                g.user.remove(idx.unwrap());
+            }
+        }
+    }
+    pub fn update_group(&mut self, gid: GroupId, group_ref: Option<GroupRef>) {
+        if let Some(group_ref) = group_ref {
+            if let Some(idx) = self.group.iter().position(|x| x.id == group_ref.id) {
+                self.remove_group(group_ref.id);
+                self.group.insert(idx, group_ref);
+            }
+        } else {
+            self.remove_group(gid);
         }
     }
 }
@@ -189,6 +252,38 @@ impl PartialEq for UserInfo {
     }
 }
 
+pub fn get_user_ref(req: &mut TcpStream, uid: UserId) -> Option<UserRef> {
+    let ret = send_receive(req, NReq::GetUserFromUid(uid));
+    let ret:NReturnReq = serde_json::from_str(ret.as_str()).unwrap();
+    if let NReturnReq::GetUserFromUid(ur) = ret {
+        if let Some(retu) = ur {
+            return Some(retu);
+        }
+    }
+    None
+}
+
+pub fn get_group_ref(req: &mut TcpStream, gid: GroupId) -> Option<GroupRef> {
+    let ret = send_receive(req, NReq::GetGroupRefFromId(gid));
+    let ret:NReturnReq = serde_json::from_str(ret.as_str()).unwrap();
+    if let NReturnReq::GetGroupRefFromId(ur) = ret {
+        if let Some(retu) = ur {
+            return Some(retu);
+        }
+    }
+    None
+}
+pub fn get_group_member(req: &mut TcpStream, gid: GroupId) -> Option<GroupMember> {
+    let ret = send_receive(req, NReq::GetGroupMember(gid));
+    let ret:NReturnReq = serde_json::from_str(ret.as_str()).unwrap();
+    if let NReturnReq::GetGroupMember(ur) = ret {
+        if let Some(retu) = ur {
+            return Some(retu);
+        }
+    }
+    None
+}
+
 #[derive(Debug, Deserialize, Serialize, Clone, PartialEq, Eq, PartialOrd)]
 pub enum GroupPermission {
     Chat,
@@ -196,7 +291,17 @@ pub enum GroupPermission {
     All
 }
 
-
+impl GroupPermission {
+    pub fn is_chat(&self) -> bool {
+        self == &GroupPermission::Chat
+    }
+    pub fn is_admin(&self) -> bool {
+        self == &GroupPermission::Administrator
+    }
+    pub fn is_all(&self) -> bool {
+        self == &GroupPermission::All
+    }
+}
 
 #[derive(Debug, Deserialize, Serialize, Clone)]
 pub struct GroupHeader {
@@ -215,7 +320,9 @@ impl GroupHeader {
     pub fn to_ref(&self) -> GroupRef {
         GroupRef {
             name: self.name.clone(),
-            id: self.id.clone()
+            id: self.id.clone(),
+            user: self.user.iter().map(|x| x.user.uid).collect(),
+            boss: self.get_boss()
         }
     }
     pub fn find_user_unit(&self, uid: UserId) -> Option<GroupUnit> {
@@ -228,6 +335,9 @@ impl GroupHeader {
         if let Some(idx) = self.user.iter().position(|x| x.user.uid == uid) {
             self.user.remove(idx);
         }
+    }
+    pub fn get_boss(&self) -> UserId {
+        self.user.iter().find(|x| x.permission == GroupPermission::All).unwrap().user.uid
     }
 }
 
@@ -248,13 +358,15 @@ impl GroupUnit {
 
 #[derive(Deserialize, Serialize, Clone, Debug, PartialEq, PartialOrd)]
 pub struct GroupRef {
+    pub boss: UserId,
     pub name: String,
-    pub id: GroupId
+    pub id: GroupId,
+    pub user: Vec<UserId>
 }
 
 impl Default for GroupRef {
     fn default() -> Self {
-        Self { name: String::new(), id: 0 }
+        Self { name: String::new(), id: 0, user: Vec::new(), boss: 0 }
     }
 }
 
@@ -292,7 +404,7 @@ pub enum LoginReqState {
     ConversionSendStream(String)
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize, Serialize, Debug)]
 pub enum ReturnNLoginReq {
     OK(UserInfo, String),
     UserNotFound,
@@ -304,7 +416,7 @@ pub enum ReturnNLoginReq {
     ConversionSendStreamFail
 }
 
-#[derive(Deserialize, Serialize, Debug, Clone)]
+#[derive(Deserialize, Serialize, Debug, Clone, PartialEq)]
 pub struct ChatMessage {
 	pub sender: UserRef,
 	pub message: String

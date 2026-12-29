@@ -48,7 +48,6 @@ impl App for R3Client {
             View::Login => {
                 if let Some(v) = &mut self.login {
                     if v.ui(ui) {
-                        println!("Convert");
                         let mut lg = self.login.take();
                         if let Some(l) = &mut lg {
                             self.main = Some(main_view::Main::new(l.req.try_clone().unwrap(), l.push.take().unwrap(), l.user.clone()));

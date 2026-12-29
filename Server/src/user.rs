@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use Message::{GroupHeader, GroupId, GroupPermission, GroupRef, GroupUnit, ReturnNLoginReq, UserId, UserInfo, UserRef};
+use Message::{GroupHeader, GroupId, GroupPermission, GroupRef, GroupUnit, GroupUserAddress, ReturnNLoginReq, UserId, UserInfo, UserRef};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -8,7 +8,8 @@ pub struct UserManagement {
     user: HashMap<UserId, UserInfo>,
     group: HashMap<GroupId, GroupHeader>,
     next_user_id: u64,
-    next_group_id: u64
+    next_group_id: u64,
+    pub invite_group_token_map: HashMap<GroupUserAddress, String>
 }
 
 impl UserManagement {
@@ -17,7 +18,8 @@ impl UserManagement {
             user: HashMap::new(),
             group: HashMap::new(),
             next_user_id: 1,
-            next_group_id: 1
+            next_group_id: 1,
+            invite_group_token_map: HashMap::new()
         }
     }
     fn get_next_uid(&mut self) -> u64 {
@@ -44,8 +46,11 @@ impl UserManagement {
         self.user.insert(user.uid, user);
         ReturnNLoginReq::UserCreateOK(uid)
     }
-    pub fn find_user(&self, uid: u64) -> Option<&UserInfo> {
-        self.user.get(&uid)
+    pub fn find_user(&self, uid: u64) -> Option<UserInfo> {
+        match self.user.get(&uid) {
+            Some(u) => Some(u.clone()),
+            None => None
+        }
     }
     pub fn get_mut_user(&mut self, uid: UserId) -> Option<&mut UserInfo> {
         self.user.get_mut(&uid)

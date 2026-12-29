@@ -1,6 +1,6 @@
 use std::{io::{BufRead, BufReader}, net::TcpStream, sync::{Arc, Mutex}, thread};
 
-use Message::{FromAddress, GroupId, GroupMember, GroupRef, NPushStream, NReq, NReqSigle, NReturnReq, TargetAddress, UserInfo, UserRef, get_group_member, get_group_ref, get_user_ref, send, send_receive};
+use Message::{FromAddress, GroupId, GroupMember, GroupRef, IsFriend, NPushStream, NReq, NReqSigle, NReturnReq, TargetAddress, UserInfo, UserRef, get_group_member, get_group_ref, get_user_ref, is_friend, send, send_receive};
 use cpui::{Color, IconName};
 
 use crate::{chat_view::Chat, group_view::Group, request_view::{Request, RequestType, RequestWaitList}, search_view::Search, tool::{ActionR3, RecordManagement, avatar_color, avatar_name}};
@@ -27,7 +27,7 @@ pub struct Main {
 	request_view: Request,
 	record: Arc<Mutex<RecordManagement>>,
 	chat_view: Chat,
-	groub_view: Group
+	group_view: Group
 }
 
 impl Main {
@@ -51,7 +51,7 @@ impl Main {
 			request_view: Request::new(),
 			record: Arc::new(Mutex::new(RecordManagement::new())),
 			chat_view: Chat::new(),
-			groub_view: Group::new()
+			group_view: Group::new()
 		}
 	}
 	pub fn sync(ui: &mut cpui::Ui<'_>, mut req: TcpStream, push: TcpStream, user: Arc<Mutex<UserInfo>>, wait_list: Arc<Mutex<RequestWaitList>>, record: Arc<Mutex<RecordManagement>>, chat_down: Arc<Mutex<bool>>, chat_with: Arc<Mutex<UserRef>>, group_with: Arc<Mutex<GroupRef>>, group_member: Arc<Mutex<GroupMember>>, group_down: Arc<Mutex<bool>>) {
@@ -68,14 +68,14 @@ impl Main {
 				let msg: NPushStream = serde_json::from_str(msg.as_str()).unwrap();
 				match msg {
 					NPushStream::AddFriendReq(uid) => {
-						if let Some(u) = get_user_ref(&mut req, uid) {
-							wait_list.lock().unwrap().add_request(RequestType::Friend(u));
+						if let Some(user_ref) = get_user_ref(&mut req, uid) {
+							wait_list.lock().unwrap().add_request(RequestType::Friend(user_ref));
 							wake.wake();
 						}
 					},
 					NPushStream::SureFriendReq(uid) => {
-						if let Some(u) = get_user_ref(&mut req, uid) {
-							user.lock().unwrap().add_friend(u);
+						if let Some(user_ref) = get_user_ref(&mut req, uid) {
+							user.lock().unwrap().add_friend(user_ref);
 							wake.wake();
 						}
 					}
@@ -83,7 +83,6 @@ impl Main {
 						match sender {
 							FromAddress::User(uid) => {
 								record.lock().unwrap().push_message(uid, msg);
-								println!("{}-{}", chat_with.lock().unwrap().uid, uid);
 								if chat_with.lock().unwrap().uid == uid {
 									*chat_down.lock().unwrap() = true;
 								}
@@ -105,36 +104,40 @@ impl Main {
 						}
 						wake.wake();
 					}
-					NPushStream::InviteGroupReq(uid, gid) => {
-						if let Some(u) = get_user_ref(&mut req, uid) {
-							wait_list.lock().unwrap().add_request(RequestType::Group(gid, u));
+					NPushStream::InviteGroupReq(uid, gid, token) => {
+						if let Some(user_ref) = get_user_ref(&mut req, uid) {
+							wait_list.lock().unwrap().add_request(RequestType::Group(gid, user_ref, token));
 							wake.wake();
 						}
 					}
-					NPushStream::SureGroupReq(u, g) => {
-						if let Some(gr) = get_group_ref(&mut req, g) {
-							if u == user.lock().unwrap().uid {
-								user.lock().unwrap().add_group(gr.clone());
-								wait_list.lock().unwrap().remove_request(RequestType::Group(gr.clone(), UserRef::default()));
+					NPushStream::SureGroupReq(uid, gid) => {
+						if let Some(group_ref) = get_group_ref(&mut req, gid) {
+							if uid == user.lock().unwrap().uid {
+								user.lock().unwrap().add_group(group_ref.clone());
+								wait_list.lock().unwrap().remove_request(RequestType::Group(group_ref.clone(), UserRef::default(), String::new()));
 							}
-							user.lock().unwrap().update_group(g, Some(gr.clone()));
-							if group_with.lock().unwrap().id == g {
-								*group_with.lock().unwrap() = gr;
-								if let Some(gm) = get_group_member(&mut req, g) {
+							user.lock().unwrap().update_group(gid, Some(group_ref.clone()));
+							if group_with.lock().unwrap().id == gid {
+								*group_with.lock().unwrap() = group_ref;
+								if let Some(gm) = get_group_member(&mut req, gid) {
 									*group_member.lock().unwrap() = gm;
 								}
 							}
 						}
 						wake.wake();
 					}
-					NPushStream::UpdateGroup(gid, gh) => {
-						if let Some(g) = gh {
-						user.lock().unwrap().update_group(gid, Some(g.to_ref()));
+					NPushStream::UpdateGroup(gid, group_header_opt) => {
+						if let Some(group_header) = group_header_opt {
+							let exist_group = user.lock().unwrap().exist_group(gid);
+							if !exist_group {
+								user.lock().unwrap().add_group(group_header.to_ref());
+							}
+						user.lock().unwrap().update_group(gid, Some(group_header.to_ref()));
 						if group_with.lock().unwrap().id == gid {
-							*group_with.lock().unwrap() = g.to_ref();
+							*group_with.lock().unwrap() = group_header.to_ref();
 							*group_member.lock().unwrap() = GroupMember {
 								id: gid,
-								member: g.user.clone()
+								member: group_header.user.clone()
 								}
 							}
 						} else {
@@ -160,7 +163,12 @@ impl Main {
 						}
 						wake.wake();
 					}
-					_ => {}
+					NPushStream::IntoGroupReq(uid, group_ref) => {
+						if let Some(user_ref) = get_user_ref(&mut req, uid) {
+							wait_list.lock().unwrap().add_request(RequestType::IntoGroup(group_ref, user_ref));
+							wake.wake();
+						}
+					}
 				}
 			}
 
@@ -183,7 +191,7 @@ impl Main {
 	}
 	pub fn ui(&mut self, ui: &mut cpui::Ui<'_>) {
 		if !self.sync_thread {
-			Self::sync(ui, self.req.try_clone().unwrap(), self.push.take().unwrap(), self.user.clone(), self.req_wait_list.clone(), self.record.clone(), self.chat_view.user_msg_down.clone(), self.chat_view.caht_with.clone(), self.groub_view.caht_with.clone(), self.groub_view.chats.clone(), self.groub_view.user_msg_down.clone());
+			Self::sync(ui, self.req.try_clone().unwrap(), self.push.take().unwrap(), self.user.clone(), self.req_wait_list.clone(), self.record.clone(), self.chat_view.user_msg_down.clone(), self.chat_view.chat_with.clone(), self.group_view.chat_with.clone(), self.group_view.member.clone(), self.group_view.user_msg_down.clone());
 			self.sync_thread = true;
 		}
 		ui.row().fill().children(|ui| {
@@ -208,7 +216,7 @@ impl Main {
 					self.action_exec(msg);
 				}
 				MainViewSubView::Group => {
-					let msg = self.groub_view.ui(ui, &*self.user.lock().unwrap(), &*self.record.lock().unwrap(), &self.profile_color);
+					let msg = self.group_view.ui(ui, &*self.user.lock().unwrap(), &*self.record.lock().unwrap(), &self.profile_color);
 					self.action_exec(msg);
 				}
 				MainViewSubView::Find => {
@@ -224,46 +232,46 @@ impl Main {
 		// ui.title(format_args!("Hello! {}", self.user.name));
 	}
 	fn action_exec(&mut self, msg: ActionR3) {
-		// TODO : Build last three viewes, then we can write this
 		match msg {
 			ActionR3::AddFriend(uid) => {
 				send(&mut self.req, NReq::Single(NReqSigle::AddFriendReq(uid)));
 			}
 			ActionR3::DismissFriend(uid) => {
-				if let Some(u) = get_user_ref(&mut self.req, uid) {
-					self.req_wait_list.lock().unwrap().remove_request(RequestType::Friend(u));
+				if let Some(user_ref) = get_user_ref(&mut self.req, uid) {
+					self.req_wait_list.lock().unwrap().remove_request(RequestType::Friend(user_ref));
 				}
 			}
 			ActionR3::SureFriend(uid) => {
-				if let Some(u) = get_user_ref(&mut self.req, uid) {
-					self.user.lock().unwrap().add_friend(u.clone());
-					self.req_wait_list.lock().unwrap().remove_request(RequestType::Friend(u));
+				if let Some(user_ref) = get_user_ref(&mut self.req, uid) {
+					self.user.lock().unwrap().add_friend(user_ref.clone());
+					self.req_wait_list.lock().unwrap().remove_request(RequestType::Friend(user_ref));
 					send(&mut self.req, NReq::Single(NReqSigle::SureFriendReq(uid)));
 				}
 			}
 			ActionR3::Send(t, m) => {
-				if let TargetAddress::User(u) = t {
-					self.record.lock().unwrap().push_message(u, m.clone());
-					if self.chat_view.caht_with.lock().unwrap().uid == u {
+				if let TargetAddress::User(uid) = t {
+					self.record.lock().unwrap().push_message(uid, m.clone());
+					if self.chat_view.chat_with.lock().unwrap().uid == uid {
 						*self.chat_view.user_msg_down.lock().unwrap() = true;
 					}
 				}
 				if let TargetAddress::Group(g) = t {
-					if self.groub_view.caht_with.lock().unwrap().id == g {
-						*self.groub_view.user_msg_down.lock().unwrap() = true;
+					if self.group_view.chat_with.lock().unwrap().id == g {
+						*self.group_view.user_msg_down.lock().unwrap() = true;
 					}
 				}
 				send(&mut self.req, NReq::Single(NReqSigle::Send(t, m)));
 			}
-			ActionR3::ChatWith(u) => {
+			ActionR3::ChatWith(user_ref) => {
+				*self.chat_view.user_msg_down.lock().unwrap() = true;
+				*self.chat_view.chat_with.lock().unwrap() = user_ref;
 				self.sub_view = MainViewSubView::Chat;
-				*self.chat_view.caht_with.lock().unwrap() = u;
 			}
 			ActionR3::RemoveFriend(uid) => {
 				self.user.lock().unwrap().remove_friend_uid(uid);
 				send(&mut self.req, NReq::Single(NReqSigle::RemoveFriend(uid)));
-				if self.chat_view.caht_with.lock().unwrap().uid == uid {
-					*self.chat_view.caht_with.lock().unwrap() = UserRef::default();
+				if self.chat_view.chat_with.lock().unwrap().uid == uid {
+					*self.chat_view.chat_with.lock().unwrap() = UserRef::default();
 					self.record.lock().unwrap().remove_chat(uid);
 				}
 			}
@@ -279,29 +287,26 @@ impl Main {
 				let ret: NReturnReq = serde_json::from_str(&ret).unwrap();
 				if let NReturnReq::GetGroupMember(member) = ret {
 					if member.is_some() {
-						*self.groub_view.chats.lock().unwrap() = member.unwrap();
+						*self.group_view.member.lock().unwrap() = member.unwrap();
 					}
 				}
 			}
-			ActionR3::InviteGroup(gid, user) => {
-				for u in user {
-					send(&mut self.req, NReq::Single(NReqSigle::InviteGroupReq(u.uid, gid)));
+			ActionR3::InviteGroup(gid, user_ref_vec) => {
+				for user_ref in user_ref_vec {
+					send(&mut self.req, NReq::Single(NReqSigle::InviteGroupReq(user_ref.uid, gid)));
 				}
 			}
 			ActionR3::SearchUserToSearchView(uid) => {
-				let ret = send_receive(&mut self.req, NReq::GetUserFromUid(uid));
-				let ret: NReturnReq = serde_json::from_str(&ret).unwrap();
-				if let NReturnReq::GetUserFromUid(u) = ret {
-					self.search_view.take_user(u);
-				}
+				let user_ref_opt = get_user_ref(&mut self.req, uid);
+				self.search_view.take_user(user_ref_opt);
 			}
-			ActionR3::DismissInvitGroup(g, u) => {
-				self.req_wait_list.lock().unwrap().remove_request(RequestType::Group(g, u));
+			ActionR3::DismissInviteGroup(g, user_ref) => {
+				self.req_wait_list.lock().unwrap().remove_request(RequestType::Group(g, user_ref, String::new()));
 			}
-			ActionR3::SureGroup(g) => {
+			ActionR3::SureGroup(g, token) => {
 				self.user.lock().unwrap().add_group(g.clone());
-				self.req_wait_list.lock().unwrap().remove_request(RequestType::Group(g.clone(), UserRef::default()));
-				send(&mut self.req, NReq::Single(NReqSigle::SureGroupReq(g.id)));
+				self.req_wait_list.lock().unwrap().remove_request(RequestType::Group(g.clone(), UserRef::default(), String::new()));
+				send(&mut self.req, NReq::Single(NReqSigle::SureGroupReq(g.id, token)));
 			}
 			ActionR3::GroupChangePermission(gid, uid, per) => {
 				send(&mut self.req, NReq::Single(NReqSigle::SetGroupUnitPermission(gid, uid, per)));
@@ -315,6 +320,36 @@ impl Main {
 				} else {
 					send(&mut self.req, NReq::Single(NReqSigle::RemoveUnitFromGroup(uid, gid)));
 				}
+			}
+			ActionR3::SwitchChatWith(uid) => {
+				if is_friend(&*self.user.lock().unwrap(), uid) == IsFriend::Yes {
+					if let Some(user_ref) = get_user_ref(&mut self.req, uid) {
+						*self.chat_view.chat_with.lock().unwrap() = user_ref;
+						*self.chat_view.user_msg_down.lock().unwrap() = true;
+						self.sub_view = MainViewSubView::Chat;
+					}
+				}
+			}
+			ActionR3::IntoGroup(gid) => {
+				send(&mut self.req, NReq::Single(NReqSigle::IntoGroupReq(gid)));
+			}
+			ActionR3::SwitchGroupWith(gid) => {
+				if let Some(group_ref) = get_group_ref(&mut self.req, gid) {
+					*self.group_view.chat_with.lock().unwrap() = group_ref;
+					*self.group_view.user_msg_down.lock().unwrap() = true;
+					self.sub_view = MainViewSubView::Group;
+				}
+			}
+			ActionR3::SureIntoGroup(user_ref, group_ref) => {
+				send(&mut self.req, NReq::Single(NReqSigle::SureIntoGroupReq(user_ref.uid, group_ref.id)));
+				self.req_wait_list.lock().unwrap().remove_request(RequestType::IntoGroup(group_ref, user_ref));
+			}
+			ActionR3::SearchGroupToSearchView(gid) => {
+				let group_ref_opt = get_group_ref(&mut self.req, gid);
+				self.search_view.take_group(group_ref_opt);
+			}
+			ActionR3::DismissIntoGroup(user_ref, group_ref) => {
+				self.req_wait_list.lock().unwrap().remove_request(RequestType::IntoGroup(group_ref, user_ref));
 			}
 			ActionR3::None => {}
 		}

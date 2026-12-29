@@ -3,42 +3,63 @@ use cpui::{Color, IconName};
 
 use crate::tool::{ActionR3, avatar_color, avatar_group_color, avatar_name_with_size, muted_row};
 
-pub fn friend_req_card(ui: &mut cpui::Ui<'_>, user: &impl MiniUser, colors: &Vec<Color>) -> ActionR3 {
+pub fn friend_req_card(ui: &mut cpui::Ui<'_>, user_mini: &impl MiniUser, colors: &Vec<Color>) -> ActionR3 {
 	let muted = muted_row(&ui.theme());
 	return ui.container(muted).bg_muted().w_fill().p(12).gap(4).children(|ui| {
 		return ui.row().w_fill().gap(4).children(|ui| {
-			ui.avatar(&user.get_name()).large().bg(avatar_color(user, colors));
+			ui.avatar(&user_mini.get_name()).large().bg(avatar_color(user_mini, colors));
 			ui.column().w_fill().gap_y(4).children(|ui| {
-				avatar_name_with_size(ui, &user.get_name(), 24);
-				ui.text(format_args!("UID: {} · 请求添加你为好友", user.get_uid())).muted();
+				avatar_name_with_size(ui, &user_mini.get_name(), 24);
+				ui.text(format_args!("UID: {} · 请求添加你为好友", user_mini.get_uid())).muted();
 			});
 			ui.spacer();
 			if ui.button("拒绝").clicked() {
-				return ActionR3::DismissFriend(user.get_uid())
+				return ActionR3::DismissFriend(user_mini.get_uid())
 			}
 			if ui.button("同意").primary().clicked() {
-				return ActionR3::SureFriend(user.get_uid())
+				return ActionR3::SureFriend(user_mini.get_uid())
 			}
 			return ActionR3::None
 		});
 	});
 }
 
-pub fn group_invite_card(ui: &mut cpui::Ui<'_>, user: &UserRef, group: &GroupRef, colors: &Vec<Color>) -> ActionR3 {
+pub fn group_invite_card(ui: &mut cpui::Ui<'_>, user_ref: &UserRef, group_ref: &GroupRef, token: &String, colors: &Vec<Color>) -> ActionR3 {
 	let muted = muted_row(&ui.theme());
 	return ui.container(muted).bg_muted().w_fill().p(12).gap(4).children(|ui| {
 		return ui.row().w_fill().gap(4).children(|ui| {
-			ui.avatar(&group.name).large().bg(avatar_group_color(group, colors));
+			ui.avatar(&group_ref.name).large().bg(avatar_group_color(group_ref, colors));
 			ui.column().w_fill().gap_y(4).children(|ui| {
-				avatar_name_with_size(ui, &group.name, 24);
-				ui.text(format_args!("GID: {} · {}邀请你进入该群聊", group.id, user.get_name())).muted();
+				avatar_name_with_size(ui, &group_ref.name, 24);
+				ui.text(format_args!("GID: {} · {}邀请你进入该群聊", group_ref.id, user_ref.get_name())).muted();
 			});
 			ui.spacer();
 			if ui.button("拒绝").clicked() {
-				return ActionR3::DismissInvitGroup(group.clone(), user.clone())
+				return ActionR3::DismissInviteGroup(group_ref.clone(), user_ref.clone())
 			}
 			if ui.button("同意").primary().clicked() {
-				return ActionR3::SureGroup(group.clone())
+				return ActionR3::SureGroup(group_ref.clone(), token.clone())
+			}
+			return ActionR3::None
+		});
+	});
+}
+
+pub fn group_into_card(ui: &mut cpui::Ui<'_>, user_ref: &UserRef, group_ref: &GroupRef, colors: &Vec<Color>) -> ActionR3 {
+	let muted = muted_row(&ui.theme());
+	return ui.container(muted).bg_muted().w_fill().p(12).gap(4).children(|ui| {
+		return ui.row().w_fill().gap(4).children(|ui| {
+			ui.avatar(&group_ref.name).large().bg(avatar_group_color(group_ref, colors));
+			ui.column().w_fill().gap_y(4).children(|ui| {
+				avatar_name_with_size(ui, &group_ref.name, 24);
+				ui.text(format_args!("UID: {} · 请求加入群聊: {}", user_ref.uid, group_ref.name)).muted();
+			});
+			ui.spacer();
+			if ui.button("拒绝").clicked() {
+				return ActionR3::DismissIntoGroup(user_ref.clone(), group_ref.clone())
+			}
+			if ui.button("同意").primary().clicked() {
+				return ActionR3::SureIntoGroup(user_ref.clone(), group_ref.clone())
 			}
 			return ActionR3::None
 		});
@@ -48,7 +69,8 @@ pub fn group_invite_card(ui: &mut cpui::Ui<'_>, user: &UserRef, group: &GroupRef
 #[derive(Debug)]
 pub enum RequestType {
 	Friend(UserRef),
-	Group(GroupRef, UserRef)
+	Group(GroupRef, UserRef, String),
+	IntoGroup(GroupRef, UserRef)
 }
 
 impl PartialEq for RequestType {
@@ -64,9 +86,20 @@ impl PartialEq for RequestType {
 					return false;
 				}
 			}
-			RequestType::Group(g, u) => {
-				if let RequestType::Group(ig, iu) = &other {
-					if g == ig && (u == iu || iu.uid == 0) {
+			RequestType::Group(group_ref, user_ref, _) => {
+				if let RequestType::Group(ig, iu, _) = &other {
+					if group_ref == ig && (user_ref == iu || iu.uid == 0) {
+						return true;
+					} else {
+						return false;
+					}
+				} else {
+					return false;
+				}
+			}
+			RequestType::IntoGroup(group_ref, user_ref) => {
+				if let RequestType::IntoGroup(ig, iu) = &other {
+					if group_ref == ig && (user_ref == iu) {
 						return true;
 					} else {
 						return false;
@@ -110,26 +143,32 @@ impl Request {
 		Self {}
 	}
 	pub fn ui(&mut self, ui: &mut cpui::Ui<'_>, wait_list: &RequestWaitList, color: &Vec<Color>) -> ActionR3 {
-		if wait_list.wait.is_empty() {
-			ui.empty("还没有任何请求哦").description("静静等待吧").icon(IconName::Coffee);
-			return ActionR3::None;
-		}
 		let mut msg = ActionR3::None;
 		ui.column().fill().p(4).gap(4).children(|ui| {
 			ui.title("请求").text_size(24);
-			dbg!(wait_list);
 			ui.separator();
+			if wait_list.wait.is_empty() {
+				ui.empty("还没有任何请求哦").description("静静等待吧").icon(IconName::Coffee);
+				msg = ActionR3::None;
+				return;
+			}
 			ui.scroll().flex_col().fill().p(4).gap(8).children(|ui| {
 				for i in &wait_list.wait {
 					match i {
-						RequestType::Friend(u) => {
-							let ret = friend_req_card(ui, u, color);
+						RequestType::Friend(user_ref) => {
+							let ret = friend_req_card(ui, user_ref, color);
 							if ActionR3::None != ret {
 								msg = ret;
 							}
 						}
-						RequestType::Group(g, u) => {
-							let ret = group_invite_card(ui, u, g, color);
+						RequestType::Group(group_ref, user_ref, token) => {
+							let ret = group_invite_card(ui, user_ref, group_ref, &token, color);
+							if ActionR3::None != ret {
+								msg = ret;
+							}
+						}
+						RequestType::IntoGroup(group_ref, user_ref) => {
+							let ret = group_into_card(ui, user_ref, group_ref, color);
 							if ActionR3::None != ret {
 								msg = ret;
 							}

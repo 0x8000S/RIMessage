@@ -87,10 +87,13 @@ impl Server {
                 continue;
             }
             if msg == "GetServerState\n" {
+                let user = sfa.usm.lock().unwrap().get_all_user_ref();
+                let online = sfa.olp.lock().unwrap().get_data_ref();
+                let obse = sfa.op.lock().unwrap().get_data_ref();
                 send(&mut sfa.tcp, ServerState {
-                    user: sfa.usm.lock().unwrap().get_all_user_ref(),
-                    online: sfa.olp.lock().unwrap().get_data_ref(),
-                    obse: sfa.op.lock().unwrap().get_data_ref()
+                    user: user,
+                    online: online,
+                    obse: obse
                 });
                 continue;
             }
@@ -113,17 +116,17 @@ impl Server {
                             o.add_push(sfa.tcp);
                             return;
                         }
-                        send(&mut sfa.tcp, ReturnNLoginReq::ConversionSendStreamFail);
-
                     }
+                    send(&mut sfa.tcp, ReturnNLoginReq::ConversionSendStreamFail);
                 }
             };
             println!("完成请求处理!");
         }
     }
     pub fn login(req: &LoginRequest, sfa: &mut ServerFA) {
+        let user = sfa.usm.lock().unwrap().find_user(req.uid);
         let msg = {
-            if let Some(u) = sfa.usm.lock().unwrap().find_user(req.uid) {
+            if let Some(u) = user {
                 if u.password == req.password {
                     let token = sfa.op.lock().unwrap().add_observer(u.uid);
                     ReturnNLoginReq::OK(u.clone(), token)

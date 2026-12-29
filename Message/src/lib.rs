@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 pub type GroupId = u64;
 pub type UserId = u64;
+pub type GroupUserAddress = (GroupId, UserId);
 
 #[derive(Deserialize, Serialize, Debug, Clone, PartialEq)]
 pub enum TargetAddress {
@@ -24,7 +25,7 @@ pub enum NPushStream {
     Send(FromAddress, ChatMessage),
     AddFriendReq(UserId),
     SureFriendReq(UserId),
-    InviteGroupReq(UserId, GroupRef),
+    InviteGroupReq(UserId, GroupRef, String),
     SureGroupReq(UserId, GroupId),
     RemoveUnitFromGroup(UserId, GroupId, UserId),
     UpdateGroup(GroupId, Option<GroupHeader>),
@@ -38,13 +39,14 @@ pub enum NReqSigle {
     AddFriendReq(UserId),
     SureFriendReq(UserId),
     InviteGroupReq(UserId, GroupId),
-    SureGroupReq(GroupId),
+    SureGroupReq(GroupId, String),
     RemoveUnitFromGroup(UserId, GroupId),
     SetGroupUnitPermission(GroupId, UserId, GroupPermission),
     DisbandGroup(GroupId),
     RemoveSelfFromGroup(GroupId),
     RemoveFriend(UserId),
-    IntoGroupReq(UserId, GroupRef),
+    IntoGroupReq(GroupId),
+    SureIntoGroupReq(UserId, GroupId)
 }
 
 #[derive(Deserialize, Serialize, Debug)]
@@ -67,7 +69,7 @@ pub enum NReturnReq {
     GetGroupMember(Option<GroupMember>)
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Debug, Deserialize, Serialize)]
 pub struct GroupMember {
     pub id: GroupId,
     pub member: Vec<GroupUnit>
@@ -172,6 +174,9 @@ impl UserInfo {
             self.remove_group(gid);
         }
     }
+    pub fn exist_group(&self, gid: GroupId) -> bool {
+        self.group.iter().find(|x| x.id == gid).is_some()
+    }
 }
 
 impl MiniUser for UserInfo {
@@ -228,6 +233,8 @@ impl MiniUser for UserRef {
         self.name.clone()
     }
 }
+
+#[derive(PartialEq, Eq)]
 pub enum IsFriend {
     Yes,
     No,

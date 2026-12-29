@@ -84,8 +84,8 @@ impl ChooseUser {
 
 pub struct Group{
 	lsize: f32,
-	pub caht_with: Arc<Mutex<GroupRef>>,
-	pub chats: Arc<Mutex<GroupMember>>,
+	pub chat_with: Arc<Mutex<GroupRef>>,
+	pub member: Arc<Mutex<GroupMember>>,
 	// chat_with_uid: Arc<Mutex<UserId>>,
 	message: String,
 	pub user_msg_down: Arc<Mutex<bool>>,
@@ -97,8 +97,8 @@ impl Group {
 	pub fn new() -> Self {
 		Self {
 			lsize: 0.4f32,
-			caht_with: Arc::new(Mutex::new(GroupRef::default())),
-			chats: Arc::new(Mutex::new(GroupMember::new())),
+			chat_with: Arc::new(Mutex::new(GroupRef::default())),
+			member: Arc::new(Mutex::new(GroupMember::new())),
 			message: String::new(),
 			user_msg_down: Arc::new(Mutex::new(false)),
 			create_group_name: String::new(),
@@ -107,9 +107,8 @@ impl Group {
 	}
 	pub fn ui(&mut self, ui: &mut cpui::Ui<'_>, user: &UserInfo, record: &RecordManagement, colors: &Vec<Color>) -> ActionR3
 	{
-		// TODO: Finish the group function!!
 		let mut msg = ActionR3::None;
-		if self.caht_with.lock().unwrap().id == 0 {
+		if self.chat_with.lock().unwrap().id == 0 {
 			ui.close_dialog("GroupInfo");
 		}
 		if user.get_group().is_empty() {
@@ -132,16 +131,16 @@ impl Group {
 						ui.separator();
 						ui.scroll().fill().gap(12).p(4).fill().flex_col().children(|ui| {
 							for i in user.get_group() {
-								if chat_group_card(ui, &i, *self.caht_with.lock().unwrap() == i, colors) {
-									let is_eq = self.caht_with.lock().unwrap().id == i.id;
+								if chat_group_card(ui, &i, *self.chat_with.lock().unwrap() == i, colors) {
+									let is_eq = self.chat_with.lock().unwrap().id == i.id;
 									if is_eq {
-										*self.caht_with.lock().unwrap() = GroupRef::default();
-										*self.chats.lock().unwrap() = GroupMember::new()
+										*self.chat_with.lock().unwrap() = GroupRef::default();
+										*self.member.lock().unwrap() = GroupMember::new()
 									} else {
-										*self.caht_with.lock().unwrap() = i.clone();
+										*self.chat_with.lock().unwrap() = i.clone();
 										*self.user_msg_down.lock().unwrap() = true;
-										if i.id != self.chats.lock().unwrap().id {
-											*self.chats.lock().unwrap() = GroupMember::new();
+										if i.id != self.member.lock().unwrap().id {
+											*self.member.lock().unwrap() = GroupMember::new();
 										}
 									}
 								}
@@ -150,12 +149,12 @@ impl Group {
 					});
 				})
 				.second(|ui| {
-					let is_ez = self.caht_with.lock().unwrap().id != 0;
+					let is_ez = self.chat_with.lock().unwrap().id != 0;
 					if is_ez {
 						ui.column().p(4).fill().gap_y(4).children(|ui| {
 							ui.column().fill().gap_y(4).p(4).children(|ui| {
 								ui.row().w_fill().gap_x(4).children(|ui| {
-									ui.title(&self.caht_with.lock().unwrap().name);
+									ui.title(&self.chat_with.lock().unwrap().name);
 									ui.spacer();
 									if ui.button("邀请好友").icon(IconName::Plus).clicked() {
 										self.choose_user.open(ui);
@@ -168,21 +167,18 @@ impl Group {
 								ui.separator();
 								let down = *self.user_msg_down.lock().unwrap();
 								ui.scroll().fill().when(down, |s| s.stick_to_end()).flex_col().gap(8).children(|ui| {
-									if down {
-										println!("Should be down");
-									}
-									let uid = self.caht_with.lock().unwrap().id;
+									let uid = self.chat_with.lock().unwrap().id;
 									for c in record.get_group_chat(uid) {
 										chat_message_ui(ui, c, c.sender.uid == user.uid, true, colors);
 									}
 								});
 								ui.row().w_fill().gap_x(4).children(|ui| {
 									if ui.text_input(&mut self.message).w_fill().submitted() {
-										msg = ActionR3::Send(TargetAddress::Group(self.caht_with.lock().unwrap().id), ChatMessage { sender: user.to_ref(), message: self.message.clone() });
+										msg = ActionR3::Send(TargetAddress::Group(self.chat_with.lock().unwrap().id), ChatMessage { sender: user.to_ref(), message: self.message.clone() });
 										self.message.clear();
 									}
 									if ui.button("发送").icon(IconName::Send).clicked() {
-										msg = ActionR3::Send(TargetAddress::Group(self.caht_with.lock().unwrap().id), ChatMessage { sender: user.to_ref(), message: self.message.clone() });
+										msg = ActionR3::Send(TargetAddress::Group(self.chat_with.lock().unwrap().id), ChatMessage { sender: user.to_ref(), message: self.message.clone() });
 										self.message.clear();
 									}
 								});
@@ -194,8 +190,6 @@ impl Group {
 				});
 				*self.user_msg_down.lock().unwrap() = false;
 		}
-		// ui.empty("还没有好友呢").icon(IconName::UserPlus).description("去往请求页面看看有没有新的好友吧");
-		// println!("{msg:?}");
 		ui.dialog("CreateGroup").title("创建群聊").children(|ui| {
 			ui.field("群名称").children(|ui| {
 				ui.text_input(&mut self.create_group_name);
@@ -209,37 +203,37 @@ impl Group {
 				});
 			});
 		});
-		let gid = self.caht_with.lock().unwrap().id;
-		let len = self.chats.lock().unwrap().member.len();
+		let gid = self.chat_with.lock().unwrap().id;
+		let len = self.member.lock().unwrap().member.len();
 		ui.sheet("GroupInfo").title("关于群").children(|ui| {
 			ui.column().fill().p(4).gap(4).children(|ui| {
-				if self.chats.lock().unwrap().id != gid {
+				if self.member.lock().unwrap().id != gid {
 					msg = ActionR3::GetGroupMemberToGroupView(gid);
 				} else {
 					ui.text(format_args!("GID: {} · {} 位成员", gid, len));
-					let member = self.chats.lock().unwrap().member.clone();
+					let member = self.member.lock().unwrap().member.clone();
 					if let Some(gu) = member.iter().find(|x| x.user.uid == user.uid).clone() {
 						ui.scroll().fill().gap_y(8).children(|ui| {
 							for u in &member {
-								let action = group_user_card(ui, gid, u, gu, colors);
+								let action = group_user_card(ui, gid, u, gu, user, colors);
 								if action != ActionR3::None {
 									msg = action;
 								}
 							}
 						});
 						let per = {
-							if let Some(u) = self.chats.lock().unwrap().member.iter().find(|x| x.user.uid == user.uid) {
+							if let Some(u) = self.member.lock().unwrap().member.iter().find(|x| x.user.uid == user.uid) {
 								u.permission.clone()
 							} else {
 								GroupPermission::Chat
 							}
 						};
 						if !per.is_all() {
-							if ui.button("退出该群聊").w_fill().clicked() {
+							if ui.button("退出该群聊").icon(IconName::UserMinus).w_fill().clicked() {
 								msg = ActionR3::RemoveUnitFromGroup(gid, user.uid);
 							}
 						} else {
-							if ui.button("解散群聊").w_fill().danger().clicked() {
+							if ui.button("解散群聊").icon(IconName::Eraser).w_fill().danger().clicked() {
 								ui.close_dialog("GroupInfo");
 								msg = ActionR3::DismissGroup(gid);
 							}
@@ -249,7 +243,10 @@ impl Group {
 			});
 			
 		});
-		if self.choose_user.popup_definition(ui, &user.friend, &self.chats.lock().unwrap().member, colors) {
+		if self.member.lock().unwrap().id != gid {
+			msg = ActionR3::GetGroupMemberToGroupView(gid);
+		}
+		if self.choose_user.popup_definition(ui, &user.friend, &self.member.lock().unwrap().member, colors) {
 			let req = self.choose_user.choose.clone();
 			msg = ActionR3::InviteGroup(gid, req);
 		}

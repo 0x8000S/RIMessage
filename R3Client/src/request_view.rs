@@ -3,7 +3,7 @@ use cpui::{Color, IconName};
 
 use crate::tool::{ActionR3, avatar_color, avatar_group_color, avatar_name_with_size, muted_row};
 
-pub fn friend_req_card(ui: &mut cpui::Ui<'_>, user_mini: &impl MiniUser, colors: &Vec<Color>) -> ActionR3 {
+pub fn friend_req_card(ui: &mut cpui::Ui<'_>, user_mini: &impl MiniUser, token: &String, colors: &Vec<Color>) -> ActionR3 {
 	let muted = muted_row(&ui.theme());
 	return ui.container(muted).bg_muted().w_fill().p(12).gap(4).children(|ui| {
 		return ui.row().w_fill().gap(4).children(|ui| {
@@ -17,7 +17,7 @@ pub fn friend_req_card(ui: &mut cpui::Ui<'_>, user_mini: &impl MiniUser, colors:
 				return ActionR3::DismissFriend(user_mini.get_uid())
 			}
 			if ui.button("同意").primary().clicked() {
-				return ActionR3::SureFriend(user_mini.get_uid())
+				return ActionR3::SureFriend(user_mini.get_uid(), token.clone())
 			}
 			return ActionR3::None
 		});
@@ -68,7 +68,7 @@ pub fn group_into_card(ui: &mut cpui::Ui<'_>, user_ref: &UserRef, group_ref: &Gr
 
 #[derive(Debug)]
 pub enum RequestType {
-	Friend(UserRef),
+	Friend(UserRef, String),
 	Group(GroupRef, UserRef, String),
 	IntoGroup(GroupRef, UserRef)
 }
@@ -76,8 +76,8 @@ pub enum RequestType {
 impl PartialEq for RequestType {
 	fn eq(&self, other: &Self) -> bool {
 		match &self {
-			RequestType::Friend(x) => {
-				if let RequestType::Friend(z) = &other {
+			RequestType::Friend(x, _) => {
+				if let RequestType::Friend(z, _) = &other {
 					if x == z {
 						return true
 					}
@@ -155,8 +155,8 @@ impl Request {
 			ui.scroll().flex_col().fill().p(4).gap(8).children(|ui| {
 				for i in &wait_list.wait {
 					match i {
-						RequestType::Friend(user_ref) => {
-							let ret = friend_req_card(ui, user_ref, color);
+						RequestType::Friend(user_ref, token) => {
+							let ret = friend_req_card(ui, user_ref, token, color);
 							if ActionR3::None != ret {
 								msg = ret;
 							}

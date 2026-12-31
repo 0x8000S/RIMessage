@@ -50,7 +50,7 @@ impl RecordManagement {
 #[derive(PartialEq, Debug)]
 pub enum ActionR3 {
 	AddFriend(UserId),
-	SureFriend(UserId),
+	SureFriend(UserId, String),
 	DismissFriend(UserId),
 	ChatWith(UserRef),
 	Send(TargetAddress, ChatMessage),

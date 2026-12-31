@@ -5,7 +5,7 @@ use std::sync::{mpsc, Mutex, Arc};
 use std::thread;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
-use Message::{ChatMessage, FromAddress, GroupHeader, GroupId, GroupMember, GroupPermission, GroupRef, GroupUserAddress, NPushStream, NReq, NReqSigle, NReturnReq, TargetAddress, UserId, receive, send};
+use Message::{ChatMessage, FromAddress, GroupHeader, GroupId, GroupMember, GroupPermission, GroupRef, GroupUserAddress, NPushStream, NReq, NReqSigle, NReturnReq, TargetAddress, UserFriendReq, UserId, receive, send};
 use crate::connect_instance::PushCIMessage::SystemReq;
 use crate::user::UserManagement;
 
@@ -138,8 +138,8 @@ impl OnlinePool {
                             }
                         }
                     }
-                    ReqCIMessage::ReqAddFriend(s, t) => {
-                        self.send_push_msg(t, CIMessage::Push(PushCIMessage::ReqAddFriend(s)));
+                    ReqCIMessage::ReqAddFriend(sender, target, token) => {
+                        self.send_push_msg(target, CIMessage::Push(PushCIMessage::ReqAddFriend(sender, token)));
                     }
                     ReqCIMessage::ReqSureFriend(s, t) => {
                         self.send_push_msg(t, CIMessage::Push(PushCIMessage::ReqSureFriend(s)));
@@ -188,7 +188,7 @@ pub enum PushCISystemReq {
 #[derive(Debug, Clone)]
 pub enum PushCIMessage {
     Send(FromAddress, ChatMessage),
-    ReqAddFriend(UserId),
+    ReqAddFriend(UserId, String),
     ReqSureFriend(UserId),
     ReqInviteGroup(UserId, GroupRef, String),
     SystemReq(PushCISystemReq),
@@ -202,7 +202,7 @@ pub enum PushCIMessage {
 #[derive(Debug, Clone)]
 pub enum ReqCIMessage {
     Send(UserId, TargetAddress, ChatMessage), // 发送者 目标地址 信息
-    ReqAddFriend(UserId, UserId), // 请求人 被请求者
+    ReqAddFriend(UserId, UserId, String), // 请求人 被请求者 Token
     ReqSureFriend(UserId, UserId), // UID UID
     ReqInviteGroup(UserId, UserId, GroupRef, String), // 邀请者 被邀请者 群引用 Token
     ReqSureGroup(UserId, GroupId), // 请求人 GID
@@ -295,7 +295,7 @@ impl ConnectInstance {
                 PushCIMessage::Send(su, c) => {
                     send(tcp_stream, NPushStream::Send(su, c));
                 }
-                PushCIMessage::ReqAddFriend(u) => send(tcp_stream, NPushStream::AddFriendReq(u)),
+                PushCIMessage::ReqAddFriend(requester, token) => send(tcp_stream, NPushStream::AddFriendReq(requester, token)),
                 PushCIMessage::ReqSureFriend(u) => send(tcp_stream, NPushStream::SureFriendReq(u)),
                 PushCIMessage::ReqInviteGroup(s, t, token) => send(tcp_stream, NPushStream::InviteGroupReq(s, t, token)),
                 PushCIMessage::ReqSureGroup(u, g) => send(tcp_stream, NPushStream::SureGroupReq(u, g)),
@@ -351,28 +351,65 @@ impl ConnectInstance {
                     send(&mut tcp_stream, sendmsg);
                 }
                 NReq::Single(x) => match x {
-                    NReqSigle::Send(u, c) => {
+                    NReqSigle::Send(u, mut c) => {
+                        if let Some(user_ref) = usm.lock().unwrap().find_user_ref(uid) {
+                            c.sender = user_ref;
+                        } else {
+                            continue;
+                        }
                         match &u {
                             TargetAddress::User(_) => {
                                 sender.send(CIMessage::Req(ReqCIMessage::Send(uid, u, c))).unwrap();
                             }
                             TargetAddress::Group(gid) => {
-                                let member_opt = usm.lock().unwrap().get_group_member(*gid);
-                                if let Some(member) = member_opt {
-                                    if !member.contains(&uid) {
-                                        continue;
-                                    }
+                                if let Some(group_user) = usm.lock().unwrap().get_unit(*gid, uid) {
+                                    c.sender = group_user.user.clone();
                                     sender.send(CIMessage::Req(ReqCIMessage::Send(uid, u, c))).unwrap();
+                                } else {
+                                    continue;
                                 }
                             }
                         }
                     }
                     NReqSigle::AddFriendReq(u) => {
-                        sender.send(CIMessage::Req(ReqCIMessage::ReqAddFriend(uid, u))).unwrap();
+                        let mut reqt = UserFriendReq {
+                            a: u,
+                            b: uid,
+                            token: String::new()
+                        };
+                        let idx = usm.lock().unwrap().invite_friend_token_map.iter().position(|x| x == &reqt);
+                        let token = {
+                            if idx.is_some() {
+                                usm.lock().unwrap().invite_friend_token_map.get(idx.unwrap()).unwrap().token.clone()
+                            } else {
+                                let tok = uuid::Uuid::new_v4().to_string();
+                                reqt.token = tok.clone();
+                                usm.lock().unwrap().invite_friend_token_map.push(reqt);
+                                tok
+                            }
+                        };
+                        sender.send(CIMessage::Req(ReqCIMessage::ReqAddFriend(uid, u, token))).unwrap();
                     },
-                    NReqSigle::SureFriendReq(u) => {
+                    NReqSigle::SureFriendReq(u, token) => {
+                        let reqt = UserFriendReq {
+                            a: u,
+                            b: uid,
+                            token: String::new()
+                        };
+                        let idx = usm.lock().unwrap().invite_friend_token_map.iter().position(|x| x == &reqt);
+                        if idx.is_none() {
+                            continue;
+                        }
+                        let tok = usm.lock().unwrap().invite_friend_token_map.get(idx.unwrap()).unwrap().token.clone();
+                        if token != tok {
+                            continue;
+                        }
                         usm.lock().unwrap().change_friend(uid, u, true);
                         sender.send(CIMessage::Req(ReqCIMessage::ReqSureFriend(uid, u))).unwrap();
+                        let mut guard = usm.lock().unwrap();
+                        if let Some(idx) = guard.invite_friend_token_map.iter().position(|x| x == &reqt) {
+                            guard.invite_friend_token_map.remove(idx);
+                        }
                     }
                     NReqSigle::InviteGroupReq(t, gi) => {
                         let group_ref = usm.lock().unwrap().get_group_ref(gi).clone();

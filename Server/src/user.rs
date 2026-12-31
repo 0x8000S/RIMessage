@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use Message::{GroupHeader, GroupId, GroupPermission, GroupRef, GroupUnit, GroupUserAddress, ReturnNLoginReq, UserId, UserInfo, UserRef};
+use Message::{GroupHeader, GroupId, GroupPermission, GroupRef, GroupUnit, GroupUserAddress, ReturnNLoginReq, UserFriendReq, UserId, UserInfo, UserRef};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -9,7 +9,8 @@ pub struct UserManagement {
     group: HashMap<GroupId, GroupHeader>,
     next_user_id: u64,
     next_group_id: u64,
-    pub invite_group_token_map: HashMap<GroupUserAddress, String>
+    pub invite_group_token_map: HashMap<GroupUserAddress, String>,
+    pub invite_friend_token_map: Vec<UserFriendReq>
 }
 
 impl UserManagement {
@@ -19,7 +20,8 @@ impl UserManagement {
             group: HashMap::new(),
             next_user_id: 1,
             next_group_id: 1,
-            invite_group_token_map: HashMap::new()
+            invite_group_token_map: HashMap::new(),
+            invite_friend_token_map: Vec::new()
         }
     }
     fn get_next_uid(&mut self) -> u64 {

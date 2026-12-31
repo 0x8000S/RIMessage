@@ -9,6 +9,31 @@ pub type GroupId = u64;
 pub type UserId = u64;
 pub type GroupUserAddress = (GroupId, UserId);
 
+#[derive(Debug, Deserialize, Serialize)]
+pub struct UserFriendReq {
+    pub a: UserId,
+    pub b: UserId,
+    pub token: String
+}
+
+impl Default for UserFriendReq {
+    fn default() -> Self {
+        Self {
+            a: 0,
+            b: 0,
+            token: String::new()
+        }
+    }
+}
+
+impl Eq for UserFriendReq {}
+
+impl PartialEq for UserFriendReq {
+    fn eq(&self, other: &Self) -> bool {
+        (self.a == other.a && self.b == other.b) || (self.a == other.b && self.b == other.a)
+    }
+}
+
 #[derive(Deserialize, Serialize, Debug, Clone, PartialEq)]
 pub enum TargetAddress {
     User(UserId),
@@ -23,7 +48,7 @@ pub enum FromAddress {
 #[derive(Deserialize, Serialize, Debug)]
 pub enum NPushStream {
     Send(FromAddress, ChatMessage),
-    AddFriendReq(UserId),
+    AddFriendReq(UserId, String),
     SureFriendReq(UserId),
     InviteGroupReq(UserId, GroupRef, String),
     SureGroupReq(UserId, GroupId),
@@ -37,7 +62,7 @@ pub enum NPushStream {
 pub enum NReqSigle {
     Send(TargetAddress, ChatMessage),
     AddFriendReq(UserId),
-    SureFriendReq(UserId),
+    SureFriendReq(UserId, String),
     InviteGroupReq(UserId, GroupId),
     SureGroupReq(GroupId, String),
     RemoveUnitFromGroup(UserId, GroupId),

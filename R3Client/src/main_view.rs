@@ -67,9 +67,9 @@ impl Main {
 				}
 				let msg: NPushStream = serde_json::from_str(msg.as_str()).unwrap();
 				match msg {
-					NPushStream::AddFriendReq(uid) => {
+					NPushStream::AddFriendReq(uid, token) => {
 						if let Some(user_ref) = get_user_ref(&mut req, uid) {
-							wait_list.lock().unwrap().add_request(RequestType::Friend(user_ref));
+							wait_list.lock().unwrap().add_request(RequestType::Friend(user_ref, token));
 							wake.wake();
 						}
 					},
@@ -238,14 +238,14 @@ impl Main {
 			}
 			ActionR3::DismissFriend(uid) => {
 				if let Some(user_ref) = get_user_ref(&mut self.req, uid) {
-					self.req_wait_list.lock().unwrap().remove_request(RequestType::Friend(user_ref));
+					self.req_wait_list.lock().unwrap().remove_request(RequestType::Friend(user_ref, String::new()));
 				}
 			}
-			ActionR3::SureFriend(uid) => {
+			ActionR3::SureFriend(uid, token) => {
 				if let Some(user_ref) = get_user_ref(&mut self.req, uid) {
 					self.user.lock().unwrap().add_friend(user_ref.clone());
-					self.req_wait_list.lock().unwrap().remove_request(RequestType::Friend(user_ref));
-					send(&mut self.req, NReq::Single(NReqSigle::SureFriendReq(uid)));
+					self.req_wait_list.lock().unwrap().remove_request(RequestType::Friend(user_ref, String::new()));
+					send(&mut self.req, NReq::Single(NReqSigle::SureFriendReq(uid, token)));
 				}
 			}
 			ActionR3::Send(t, m) => {

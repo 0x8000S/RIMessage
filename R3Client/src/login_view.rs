@@ -1,6 +1,6 @@
 use std::{fmt::Display, net::TcpStream};
 
-use Message::{LoginReqState, LoginRequest, ReturnNLoginReq, UserId, UserInfo, send_receive};
+use Message::{LoginReqState, LoginRequest, ReturnNLoginReq, UserInfo, send_receive};
 
 use crate::alert::{CustomAlert, check_login_ret};
 

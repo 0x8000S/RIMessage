@@ -38,7 +38,7 @@ impl Server {
         Self {
             online_pool: Arc::new(Mutex::new(OnlinePool::new(usm.clone()))),
             usm,
-            tcp_listener: TcpListener::bind("127.0.0.1:7878").unwrap(),
+            tcp_listener: TcpListener::bind("0.0.0.0:7878").unwrap(),
             observer_pool: Arc::new(Mutex::new(ObserverPool::new()))
         }
     }

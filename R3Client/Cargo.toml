@@ -5,7 +5,7 @@ edition = "2024"
 
 [dependencies]
 Message = { path = "../Message" }
-cpui = "0.4.3"
+cpui = "0.5.0"
 serde = "1.0.230"
 serde_json = "1.0.157"
 

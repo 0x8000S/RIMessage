@@ -1,4 +1,4 @@
-use Message::{GroupRef, UserId, UserInfo, UserRef};
+use Message::{GroupRef, UserInfo, UserRef};
 use cpui::{Color, IconName};
 
 use crate::tool::{ActionR3, group_card, user_card};

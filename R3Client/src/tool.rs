@@ -92,7 +92,7 @@ pub fn chat_message_ui(ui: &mut cpui::Ui<'_>, msg: &ChatMessage, is_self: bool, 
 					avatar_name_muted(ui, &msg.sender.name);
 				}
 				ui.container(accent_row(&ui.theme())).p(8).children(|ui| {
-					let background = ui.theme().background;
+					let background = ui.theme().accent_foreground;
 					ui.text(&msg.message).text_color(background);
 				});
 			});
@@ -106,7 +106,8 @@ pub fn chat_message_ui(ui: &mut cpui::Ui<'_>, msg: &ChatMessage, is_self: bool, 
 					avatar_name_muted(ui, &msg.sender.name);
 				}
 				ui.container(muted_row(&ui.theme())).p(8).children(|ui| {
-					ui.text(&msg.message);
+					let background = ui.theme().muted_foreground;
+					ui.text(&msg.message).text_color(background);
 				});
 			});
 		});
@@ -253,10 +254,6 @@ pub fn avatar_color(user_mimi: &impl MiniUser, colors: &Vec<Color>) -> Color {
 		((name.len() + 
 		(*name.as_bytes().get(0).unwrap_or_else(|| &0u8) as usize)) + user_mimi.get_uid() as usize) % colors.len()
 	]
-}
-
-pub fn avatar_large(ui: &mut cpui::Ui<'_>, user_mimi: &impl MiniUser, colors: &Vec<Color>) {
-	ui.avatar(user_mimi.get_name()).large().bg(avatar_color(user_mimi, colors));
 }
 
 pub fn avatar_nor(ui: &mut cpui::Ui<'_>, user_mimi: &impl MiniUser, colors: &Vec<Color>) {

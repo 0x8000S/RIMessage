@@ -7,7 +7,9 @@ use cpui::{Color, IconName, Length, Style, Theme};
 pub struct RecordManagement {
 	tap: HashMap<UserId, Vec<ChatMessage>>,
 	group: HashMap<GroupId, Vec<ChatMessage>>,
-	space: Vec<ChatMessage>
+	space: Vec<ChatMessage>,
+	tap_notice_count: HashMap<UserId, usize>,
+	group_notice_count: HashMap<GroupId, usize>
 }
 
 impl RecordManagement {
@@ -15,10 +17,17 @@ impl RecordManagement {
 		Self { 
 			tap: HashMap::new(),
 			group: HashMap::new(),
-			space: Vec::new()
+			space: Vec::new(),
+			tap_notice_count: HashMap::new(),
+			group_notice_count: HashMap::new()
 		}
 	}
 	pub fn push_message(&mut self, uid: UserId, message: ChatMessage) {
+		if let Some(count) = self.tap_notice_count.get_mut(&uid) {
+			*count += 1;
+		} else {
+			self.tap_notice_count.insert(uid, 1);
+		}
 		match self.tap.get_mut(&uid) {
 			Some(x) => x.push(message),
 			None => {self.tap.insert(uid, vec![message]);}
@@ -31,6 +40,11 @@ impl RecordManagement {
 		}
 	}
 	pub fn push_group_message(&mut self, gid: GroupId, message: ChatMessage) {
+		if let Some(count) = self.group_notice_count.get_mut(&gid) {
+			*count += 1;
+		} else {
+			self.group_notice_count.insert(gid, 1);
+		}
 		match self.group.get_mut(&gid) {
 			Some(x) => x.push(message),
 			None => {self.group.insert(gid, vec![message]);}
@@ -43,7 +57,38 @@ impl RecordManagement {
 		}
 	}
 	pub fn remove_chat(&mut self, uid: UserId) {
+		self.tap_notice_count.remove(&uid);
 		self.tap.remove(&uid);
+	}
+	pub fn remove_group(&mut self, gid: GroupId) {
+		self.group_notice_count.remove(&gid);
+		self.group.remove(&gid);
+	}
+	pub fn get_chat_notice_count(&self, uid: UserId) -> usize {
+		if let Some(count) = self.tap_notice_count.get(&uid) {
+			*count
+		} else {
+			0
+		}
+	}
+	pub fn get_chat_notice_sum_count(&self) -> usize {
+		self.tap_notice_count.iter().map(|x| x.1).sum()
+	}
+	pub fn get_group_notice_count(&self, gid: GroupId) -> usize {
+		if let Some(count) = self.group_notice_count.get(&gid) {
+			*count
+		} else {
+			0
+		}
+	}
+	pub fn get_group_notice_sum_count(&self) -> usize {
+		self.group_notice_count.iter().map(|x| x.1).sum()
+	}
+	pub fn clear_group_notice(&mut self, gid: GroupId) {
+		self.group_notice_count.remove(&gid);
+	}
+	pub fn clear_chat_notice(&mut self, uid: UserId) {
+		self.tap_notice_count.remove(&uid);
 	}
 }
 
@@ -114,7 +159,7 @@ pub fn chat_message_ui(ui: &mut cpui::Ui<'_>, msg: &ChatMessage, is_self: bool, 
 	}
 }
 
-pub fn chat_group_card(ui: &mut cpui::Ui<'_>, group_ref: &GroupRef, click: bool, colors: &Vec<Color>) -> bool {
+pub fn chat_group_card(ui: &mut cpui::Ui<'_>, group_ref: &GroupRef, click: bool, count: usize, colors: &Vec<Color>) -> bool {
 	let t = ui.theme();
 	let (_, con)= ui.row().when(click, |b| b.bg_muted()).rounded_tl_md().rounded_bl_md().rounded_tr_md().rounded_br_md().w_fill().p(4).gap(4).hover(|s| s.bg(t.muted)).children_with_response(|ui| {
 		ui.avatar(&group_ref.name).large().bg(avatar_group_color(group_ref, colors));
@@ -122,6 +167,7 @@ pub fn chat_group_card(ui: &mut cpui::Ui<'_>, group_ref: &GroupRef, click: bool,
 			avatar_name(ui, &group_ref.name);
 			ui.text(format_args!("{} 位成员", group_ref.user.len())).muted();
 		});
+		notice_badge(ui, count);
 	});
 	if con.clicked() {
 		return true
@@ -184,7 +230,7 @@ pub fn group_user_card(ui: &mut cpui::Ui<'_>, gid: GroupId, group_user: &GroupUn
 	msg
 }
 
-pub fn chat_card(ui: &mut cpui::Ui<'_>, user_mimi: &impl MiniUser, click: bool, colors: &Vec<Color>) -> bool {
+pub fn chat_card(ui: &mut cpui::Ui<'_>, user_mimi: &impl MiniUser, click: bool, count: usize, colors: &Vec<Color>) -> bool {
 	let t = ui.theme();
 	let (_, con)= ui.row().when(click, |b| b.bg_muted()).rounded_tl_md().rounded_bl_md().rounded_tr_md().rounded_br_md().w_fill().p(4).gap(4).hover(|s| s.bg(t.muted)).children_with_response(|ui| {
 		ui.avatar(&user_mimi.get_name()).large().bg(avatar_color(user_mimi, colors));
@@ -192,6 +238,7 @@ pub fn chat_card(ui: &mut cpui::Ui<'_>, user_mimi: &impl MiniUser, click: bool, 
 			avatar_name(ui, &user_mimi.get_name());
 			ui.text(format_args!("UID: {}", user_mimi.get_uid())).muted();
 		});
+		notice_badge(ui, count);
 	});
 	if con.clicked() {
 		return true
@@ -284,4 +331,26 @@ pub fn get_accent() -> Option<Color> {
 		}
 	}
 	None
+}
+
+pub fn notice_badge(ui: &mut cpui::Ui<'_>, count: usize) {
+	if count > 0 {
+		if count > 99 {
+			ui.badge("99+").primary();
+		} else {
+			ui.badge(count).primary();
+		}
+	}
+}
+
+pub fn notice_badge_stack(ui: &mut cpui::Ui<'_>, count: usize) {
+	if count > 0 {
+		ui.row().p(4).w_fill().self_center().justify_end().children(|ui| {
+			if count > 99 {
+				ui.badge("99+").primary();
+			} else {
+				ui.badge(count).primary();
+			}
+		});
+	}
 }

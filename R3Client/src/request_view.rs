@@ -134,15 +134,23 @@ impl RequestWaitList {
 			self.wait.remove(idx.unwrap());
 		}
 	}
+	pub fn get_len(&self) -> usize {
+		self.wait.len()
+	}
 }
 
-pub struct Request {}
+pub struct Request {
+	count: usize
+}
 
 impl Request {
 	pub fn new() -> Self {
-		Self {}
+		Self {
+			count: 0
+		}
 	}
 	pub fn ui(&mut self, ui: &mut cpui::Ui<'_>, wait_list: &RequestWaitList, color: &Vec<Color>) -> ActionR3 {
+		self.count = wait_list.wait.len();
 		let mut msg = ActionR3::None;
 		ui.column().fill().p(4).gap(4).children(|ui| {
 			ui.title("请求").text_size(24);

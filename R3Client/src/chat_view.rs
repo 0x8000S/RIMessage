@@ -41,7 +41,7 @@ impl Chat {
 					ui.separator();
 					ui.scroll().fill().gap(12).p(4).fill().flex_col().children(|ui| {
 						for i in user.get_friend() {
-							if chat_card(ui, &i, *self.chat_with.lock().unwrap() == i, colors) {
+							if chat_card(ui, &i, *self.chat_with.lock().unwrap() == i, record.get_chat_notice_count(i.uid),colors) {
 								let is_eq = *self.chat_with.lock().unwrap() == i;
 								if is_eq {
 									self.chat_with = Arc::new(Mutex::new(UserRef::default()));

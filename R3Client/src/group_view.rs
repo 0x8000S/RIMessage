@@ -131,7 +131,7 @@ impl Group {
 						ui.separator();
 						ui.scroll().fill().gap(12).p(4).fill().flex_col().children(|ui| {
 							for i in user.get_group() {
-								if chat_group_card(ui, &i, *self.chat_with.lock().unwrap() == i, colors) {
+								if chat_group_card(ui, &i, *self.chat_with.lock().unwrap() == i, record.get_group_notice_count(i.id), colors) {
 									let is_eq = self.chat_with.lock().unwrap().id == i.id;
 									if is_eq {
 										*self.chat_with.lock().unwrap() = GroupRef::default();

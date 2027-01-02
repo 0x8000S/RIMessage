@@ -3,7 +3,7 @@ use std::{io::{BufRead, BufReader}, net::TcpStream, sync::{Arc, Mutex}, thread};
 use Message::{FromAddress, GroupId, GroupMember, GroupRef, IsFriend, NPushStream, NReq, NReqSigle, NReturnReq, TargetAddress, UserInfo, UserRef, get_group_member, get_group_ref, get_user_ref, is_friend, send, send_receive};
 use cpui::{Color, IconName};
 
-use crate::{chat_view::Chat, group_view::Group, request_view::{Request, RequestType, RequestWaitList}, search_view::Search, tool::{ActionR3, RecordManagement, avatar_color, avatar_name}};
+use crate::{chat_view::Chat, group_view::Group, request_view::{Request, RequestType, RequestWaitList}, search_view::Search, tool::{ActionR3, RecordManagement, avatar_color, avatar_name, notice_badge_stack}};
 
 #[derive(PartialEq, Eq)]
 enum MainViewSubView {
@@ -98,9 +98,9 @@ impl Main {
 					}
 					NPushStream::RemoveFriend(remover) => {
 						user.lock().unwrap().remove_friend_uid(remover);
+						record.lock().unwrap().remove_chat(remover);
 						if chat_with.lock().unwrap().uid == remover {
 							*chat_with.lock().unwrap() = UserRef::default();
-							record.lock().unwrap().remove_chat(remover);
 						}
 						wake.wake();
 					}
@@ -132,15 +132,16 @@ impl Main {
 							if !exist_group {
 								user.lock().unwrap().add_group(group_header.to_ref());
 							}
-						user.lock().unwrap().update_group(gid, Some(group_header.to_ref()));
-						if group_with.lock().unwrap().id == gid {
-							*group_with.lock().unwrap() = group_header.to_ref();
-							*group_member.lock().unwrap() = GroupMember {
-								id: gid,
-								member: group_header.user.clone()
+							user.lock().unwrap().update_group(gid, Some(group_header.to_ref()));
+							if group_with.lock().unwrap().id == gid {
+								*group_with.lock().unwrap() = group_header.to_ref();
+								*group_member.lock().unwrap() = GroupMember {
+									id: gid,
+									member: group_header.user.clone()
+									}
 								}
-							}
 						} else {
+							record.lock().unwrap().remove_group(gid);
 							user.lock().unwrap().update_group(gid, None);
 							if gid == group_with.lock().unwrap().id {
 								*group_with.lock().unwrap() = GroupRef::default();
@@ -153,6 +154,7 @@ impl Main {
 						let uid = user.lock().unwrap().uid;
 						let now_chat = group_with.lock().unwrap().id;
 						if remove_unit == uid {
+							record.lock().unwrap().remove_group(gid);
 							user.lock().unwrap().remove_group(gid);
 							if now_chat == gid {
 								*group_with.lock().unwrap() = GroupRef::default();
@@ -190,6 +192,18 @@ impl Main {
 		}
 	}
 	pub fn ui(&mut self, ui: &mut cpui::Ui<'_>) {
+		if self.sub_view == MainViewSubView::Chat {
+			let chat_with_uid = self.chat_view.chat_with.lock().unwrap().uid;
+			if chat_with_uid != 0 {
+				self.record.lock().unwrap().clear_chat_notice(chat_with_uid);
+			}
+		}
+		if self.sub_view == MainViewSubView::Group {
+			let chat_with_gid = self.group_view.chat_with.lock().unwrap().id;
+			if chat_with_gid != 0 {
+				self.record.lock().unwrap().clear_group_notice(chat_with_gid);
+			}
+		}
 		if !self.sync_thread {
 			Self::sync(ui, self.req.try_clone().unwrap(), self.push.take().unwrap(), self.user.clone(), self.req_wait_list.clone(), self.record.clone(), self.chat_view.user_msg_down.clone(), self.chat_view.chat_with.clone(), self.group_view.chat_with.clone(), self.group_view.member.clone(), self.group_view.user_msg_down.clone());
 			self.sync_thread = true;
@@ -197,10 +211,22 @@ impl Main {
 		ui.row().fill().children(|ui| {
 			ui.column().w(120).h_fill().p(4).gap(4).bordered().rounded_tr_md().rounded_br_md().children(|ui| {
 				ui.sidebar_label("R3Client");
-				ui.sidebar_item(&mut self.sub_view, MainViewSubView::Chat, "聊天").icon(IconName::MessageCircle);
-				ui.sidebar_item(&mut self.sub_view, MainViewSubView::Group, "群组").icon(IconName::Users);
+				ui.stack().w_fill().children(|ui| {
+					ui.sidebar_item(&mut self.sub_view, MainViewSubView::Chat, "聊天").icon(IconName::MessageCircle);
+					let count = self.record.lock().unwrap().get_chat_notice_sum_count();
+					notice_badge_stack(ui, count);
+				});
+				ui.stack().w_fill().children(|ui| {
+					let count = self.record.lock().unwrap().get_group_notice_sum_count();
+					ui.sidebar_item(&mut self.sub_view, MainViewSubView::Group, "群组").icon(IconName::Users);
+					notice_badge_stack(ui, count);
+				});
 				ui.sidebar_item(&mut self.sub_view, MainViewSubView::Find, "搜索").icon(IconName::Search);
-				ui.sidebar_item(&mut self.sub_view, MainViewSubView::Request, "请求").icon(IconName::GitPullRequest);
+				ui.stack().w_fill().children(|ui| {
+					ui.sidebar_item(&mut self.sub_view, MainViewSubView::Request, "请求").icon(IconName::GitPullRequest);
+					let count = self.req_wait_list.lock().unwrap().get_len();
+					notice_badge_stack(ui, count);
+				});
 				ui.spacer();
 				ui.row().gap(4).children(|ui| {
 					// let user = self.user.lock().unwrap();
@@ -212,10 +238,12 @@ impl Main {
 			});
 			match &self.sub_view {
 				MainViewSubView::Chat => {
+					*self.chat_view.user_msg_down.lock().unwrap() = true;
 					let msg = self.chat_view.ui(ui, &*self.user.lock().unwrap(), &*self.record.lock().unwrap(),&self.profile_color);
 					self.action_exec(msg);
 				}
 				MainViewSubView::Group => {
+					*self.group_view.user_msg_down.lock().unwrap() = true;
 					let msg = self.group_view.ui(ui, &*self.user.lock().unwrap(), &*self.record.lock().unwrap(), &self.profile_color);
 					self.action_exec(msg);
 				}
@@ -312,10 +340,12 @@ impl Main {
 				send(&mut self.req, NReq::Single(NReqSigle::SetGroupUnitPermission(gid, uid, per)));
 			}
 			ActionR3::DismissGroup(gid) => {
+				self.record.lock().unwrap().remove_group(gid);
 				send(&mut self.req, NReq::Single(NReqSigle::DisbandGroup(gid)));
 			}
 			ActionR3::RemoveUnitFromGroup(gid, uid) => {
 				if uid == self.user.lock().unwrap().uid {
+					self.record.lock().unwrap().remove_group(gid);
 					send(&mut self.req, NReq::Single(NReqSigle::RemoveSelfFromGroup(gid)));
 				} else {
 					send(&mut self.req, NReq::Single(NReqSigle::RemoveUnitFromGroup(uid, gid)));

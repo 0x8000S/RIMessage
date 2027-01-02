@@ -2,22 +2,20 @@ use std::collections::HashMap;
 use std::net::TcpStream;
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{mpsc, Mutex, Arc};
-use std::thread;
+use std::thread::{self, sleep};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 use Message::{ChatMessage, FromAddress, GroupHeader, GroupId, GroupMember, GroupPermission, GroupRef, GroupUserAddress, NPushStream, NReq, NReqSigle, NReturnReq, TargetAddress, UserFriendReq, UserId, receive, send};
+use crate::config::{RIMSConfig, save_data};
 use crate::connect_instance::PushCIMessage::SystemReq;
 use crate::user::UserManagement;
 
-#[derive(Debug)]
+#[derive(Debug, Serialize, Deserialize, Default, Clone)]
 pub struct OfflineMessagePool {
     pool: HashMap<u64, Vec<CIMessage>>
 }
 
 impl OfflineMessagePool {
-    pub fn new() -> Self {
-        Self { pool: HashMap::new() }
-    }
     pub fn add_message(&mut self, uid: u64, msg: CIMessage) {
         if let Some(x) = self.pool.get_mut(&uid) {
             x.push(msg);
@@ -39,18 +37,32 @@ pub struct OnlinePool {
     usm: Arc<Mutex<UserManagement>>,
     ssender: Sender<CIMessage>,
     srevc: Receiver<CIMessage>,
-    offline_pool: OfflineMessagePool
+    pub offline_pool: Arc<Mutex<OfflineMessagePool>>
 }
 
 impl OnlinePool {
-    pub fn new(usm: Arc<Mutex<UserManagement>>) -> Self {
+    pub fn new(usm: Arc<Mutex<UserManagement>>, oflp: Arc<Mutex<OfflineMessagePool>>, cfg: &RIMSConfig) -> Self {
+        let usm_c = usm.clone();
+        let oflp_c = oflp.clone();
+        let cfg_c = cfg.clone();
+        thread::spawn(move || {
+            loop {
+                sleep(cfg_c.save_time);
+                let usm = usm_c.lock().unwrap().clone();
+                let oflp = oflp_c.lock().unwrap().clone();
+                match save_data(usm, oflp) {
+                    Ok(_) => println!("定时保存成功"),
+                    Err(e) => println!("配置保存失败: {e}")
+                }
+            }
+        });
         let (bsender, brecv) = mpsc::channel();
         Self {
             pool: HashMap::new(),
             usm,
             ssender: bsender,
             srevc: brecv,
-            offline_pool: OfflineMessagePool::new()
+            offline_pool: oflp
         }
     }
     pub fn find_instance(&self, uid: u64) -> Option<&ConnectBall> {
@@ -74,7 +86,7 @@ impl OnlinePool {
             send: ssender,
             willremove: false
         };
-        if let Some(m) = self.offline_pool.get_message(uid) {
+        if let Some(m) = self.offline_pool.lock().unwrap().get_message(uid) {
             cb.run(m);
         } else {
             cb.run(vec![]);
@@ -87,7 +99,7 @@ impl OnlinePool {
             i.send.send(msg).unwrap();
         } else {
             println!("消息: {msg:?} 进入离线池");
-            self.offline_pool.add_message(uid, msg);
+            self.offline_pool.lock().unwrap().add_message(uid, msg);
         }
     }
     fn group_send(&mut self, gid: GroupId, msg: CIMessage) {
@@ -179,13 +191,13 @@ impl OnlinePool {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum PushCISystemReq {
     Close,
     ACK(u64)
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum PushCIMessage {
     Send(FromAddress, ChatMessage),
     ReqAddFriend(UserId, String),
@@ -199,7 +211,7 @@ pub enum PushCIMessage {
     IntoGroupReq(UserId,  GroupRef)
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum ReqCIMessage {
     Send(UserId, TargetAddress, ChatMessage), // 发送者 目标地址 信息
     ReqAddFriend(UserId, UserId, String), // 请求人 被请求者 Token
@@ -212,7 +224,7 @@ pub enum ReqCIMessage {
     IntoGroupReq(UserId, GroupRef) // 请求人 群主
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum CIMessage {
     Close(UserId),
     Req(ReqCIMessage),
@@ -421,11 +433,11 @@ impl ConnectInstance {
                                 continue;
                             }
                             let token = {
-                                if let Some(token) = usm.lock().unwrap().invite_group_token_map.get(&(gi, t)) {
+                                if let Some(token) = usm.lock().unwrap().invite_group_token_map.get(&GroupUserAddress::to_string(gi, t)) {
                                     token.clone()
                                 } else {
                                     let token = uuid::Uuid::new_v4().to_string();
-                                    usm.lock().unwrap().invite_group_token_map.insert((gi, t), token.clone());
+                                    usm.lock().unwrap().invite_group_token_map.insert(GroupUserAddress::to_string(gi, t), token.clone());
                                     token
                                 }
                             };
@@ -434,14 +446,14 @@ impl ConnectInstance {
                         }
                     }
                     NReqSigle::SureGroupReq(g, token) => {
-                        let token_opt = usm.lock().unwrap().invite_group_token_map.get(&(g, uid)).cloned();
+                        let token_opt = usm.lock().unwrap().invite_group_token_map.get(&GroupUserAddress::to_string(g, uid)).cloned();
                         if let Some(tok) = token_opt {
                             if *tok != token {
                                 continue;
                             }
                             usm.lock().unwrap().add_unit(g, uid);
                             sender.send(CIMessage::Req(ReqCIMessage::ReqSureGroup(uid, g))).unwrap();
-                            usm.lock().unwrap().invite_group_token_map.remove(&(g, uid));
+                            usm.lock().unwrap().invite_group_token_map.remove(&GroupUserAddress::to_string(g, uid));
                         }
                     }
                     NReqSigle::RemoveUnitFromGroup(remove_unit, gid) => {

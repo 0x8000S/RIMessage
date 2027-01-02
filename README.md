@@ -1,25 +1,24 @@
 # RIMessage [开发中]
 
 一个从零实现的 Rust 即时通讯系统：自定义 JSON over TCP 协议、双连接（请求 + 推送）会话模型、多线程服务端，以及基于 CPUI 的桌面客户端 R3Client。
+
 > ！README由DeepSeek Harness编写，实际代码由我编写
 
 当前进度:
 
-> R4.1FSMR 开发中 — 主动入群、登录重试与权限审计
+> R5.0-我们终于可以记住你了!
 
-- 登录失败可重试，事务/推送连接失败都能闭环回主界面
-- 群成员卡片快捷聊天、添加好友；修复首次邀请弹窗成员过滤
-- 主动入群：搜索群 → 申请 → 群主审批 → UpdateGroup 广播
-- 群邀请一次性 token 与群操作权限审计
-- R3Client 命名整理与零散修复
+- 完成服务端与客户端的持久化
+- 完成客户端的设置，包括外观设置与高级功能设置
+- 优化了头像在暗色模式下的显示
 
 ## 项目结构
 
-| crate | 职责 |
-| --- | --- |
-| `Message` | 网络协议、数据模型、JSON 行协议收发工具；服务端和客户端共用 |
-| `Server` | 多线程 TCP 服务端：握手、观察池、在线池、消息路由、用户/好友/群数据 |
-| `R3Client` | 基于 CPUI 0.5.0 的桌面客户端 |
+| crate        | 职责                                                                |
+| ------------ | ------------------------------------------------------------------- |
+| `Message`  | 网络协议、数据模型、JSON 行协议收发工具；服务端和客户端共用         |
+| `Server`   | 多线程 TCP 服务端：握手、观察池、在线池、消息路由、用户/好友/群数据 |
+| `R3Client` | 基于 CPUI 0.5.0 的桌面客户端                                        |
 
 早期基于 iced 的客户端已从当前工作区移除，旧实现保留在 git 历史中（例如 `R4.0` 标签）。
 
@@ -406,14 +405,14 @@ pub struct OnlinePool {
 
 服务端线程可以分成两层：
 
-| 线程 | 创建位置 | 职责 |
-| --- | --- | --- |
-| accept / `handling_request` | `Server::listener` | 每个新 TCP 连接一个线程；握手完成后交出流并结束 |
-| watch | `Server::listener` | 每 800ms 执行一次 `ObserverPool::watch()`，迁移配对完成的连接 |
-| message_stream 循环 | `Server::listener` | 每 1ms 锁一次 `OnlinePool`，调用 `message_stream()` 处理内部事件 |
-| work | `ConnectBall::run` | 启动器：从 `ConnectInstance` 取流，spawn 出 push 和 req 两个线程后结束 |
-| push 线程 | `ConnectInstance::work` | 从连接私有通道收 `CIMessage::Push`，序列化写到推送 TCP；收到 `SystemReq::Close` 时回 ACK 并退出 |
-| req_thread | `ConnectInstance::work` | 阻塞读请求 TCP，处理 `NReq`，写回 `NReturnReq`；退出时向 `OnlinePool` 发 `Close(uid)` |
+| 线程                          | 创建位置                  | 职责                                                                                                |
+| ----------------------------- | ------------------------- | --------------------------------------------------------------------------------------------------- |
+| accept / `handling_request` | `Server::listener`      | 每个新 TCP 连接一个线程；握手完成后交出流并结束                                                     |
+| watch                         | `Server::listener`      | 每 800ms 执行一次 `ObserverPool::watch()`，迁移配对完成的连接                                     |
+| message_stream 循环           | `Server::listener`      | 每 1ms 锁一次 `OnlinePool`，调用 `message_stream()` 处理内部事件                                |
+| work                          | `ConnectBall::run`      | 启动器：从 `ConnectInstance` 取流，spawn 出 push 和 req 两个线程后结束                            |
+| push 线程                     | `ConnectInstance::work` | 从连接私有通道收 `CIMessage::Push`，序列化写到推送 TCP；收到 `SystemReq::Close` 时回 ACK 并退出 |
+| req_thread                    | `ConnectInstance::work` | 阻塞读请求 TCP，处理 `NReq`，写回 `NReturnReq`；退出时向 `OnlinePool` 发 `Close(uid)`       |
 
 通道的方向如下：
 
@@ -451,30 +450,30 @@ flowchart TD
 
 **查询/创建类：**
 
-| `NReq` | 服务端行为 | 返回 |
-| --- | --- | --- |
-| `GetUserFromUid(uid)` | `usm.find_user_ref(uid)` | `NReturnReq::GetUserFromUid(Option<UserRef>)` |
-| `CreateGroup(name)` | `usm.create_group(uid, name)`，创建者成为群主 | `NReturnReq::CreateGroup(GroupRef)` |
-| `GetGroupFromId(gid)` | `usm.get_group(gid)` | `NReturnReq::GetGroupFromId(Option<GroupHeader>)` |
-| `GetGroupRefFromId(gid)` | `usm.get_group_ref(gid)` | `NReturnReq::GetGroupRefFromId(Option<GroupRef>)` |
-| `GetGroupMember(gid)` | `usm.get_group(gid)` 后取成员表 | `NReturnReq::GetGroupMember(Option<GroupMember>)` |
+| `NReq`                   | 服务端行为                                      | 返回                                                |
+| -------------------------- | ----------------------------------------------- | --------------------------------------------------- |
+| `GetUserFromUid(uid)`    | `usm.find_user_ref(uid)`                      | `NReturnReq::GetUserFromUid(Option<UserRef>)`     |
+| `CreateGroup(name)`      | `usm.create_group(uid, name)`，创建者成为群主 | `NReturnReq::CreateGroup(GroupRef)`               |
+| `GetGroupFromId(gid)`    | `usm.get_group(gid)`                          | `NReturnReq::GetGroupFromId(Option<GroupHeader>)` |
+| `GetGroupRefFromId(gid)` | `usm.get_group_ref(gid)`                      | `NReturnReq::GetGroupRefFromId(Option<GroupRef>)` |
+| `GetGroupMember(gid)`    | `usm.get_group(gid)` 后取成员表               | `NReturnReq::GetGroupMember(Option<GroupMember>)` |
 
 **`NReqSigle` 类：**
 
-| 请求 | 服务端校验与处理 | 后续推送 |
-| --- | --- | --- |
-| `Send(target, msg)` | 用连接 `uid` 查出真实 `UserRef` 覆盖 `sender`；群消息额外用 `get_unit(gid, uid)` 校验成员身份；入队 `ReqCIMessage::Send` | 私聊推给目标；群聊 fan-out 给全体成员（含发送方） |
-| `AddFriendReq(target)` | 在 `invite_friend_token_map` 查找/创建无序请求对，复用或生成 token；入队 `ReqAddFriend(uid, target, token)` | 给 `target` 推 `AddFriendReq(发起人 uid, token)` |
-| `SureFriendReq(requester, token)` | 查待处理请求对并比对 token；`change_friend` 双向加好友；入队 `ReqSureFriend`；成功后删除 pending 记录 | 给请求发起人推 `SureFriendReq(接受者 uid)` |
-| `InviteGroupReq(invitee, gid)` | 群存在；邀请人是群成员；被邀请人不在群；按 `(gid, invitee)` 复用/生成 token；入队 `ReqInviteGroup` | 给 `invitee` 推 `InviteGroupReq(邀请人 uid, GroupRef, token)` |
-| `SureGroupReq(gid, token)` | 查 `(gid, uid)` 的 token 并比对；`add_unit(gid, uid)`；入队 `ReqSureGroup(uid, gid)`；删除 token | 通过 `group_send` 给群内所有成员推 `SureGroupReq(新成员 uid, gid)` |
-| `RemoveUnitFromGroup(target, gid)` | 目标不能是自己；操作者不能是普通成员；操作者权限必须严格高于目标；`remove_unit_from_group`；入队 `ReqRemoveUnitFromGroup` | 推给群成员和被移除者，客户端更新群/成员状态 |
-| `SetGroupUnitPermission(gid, target, per)` | 操作者和目标都在群内；目标不是群主；操作者不是普通成员；修改权限；入队 `ReqUpdateGroup(gid, 成员列表, Some(GroupHeader))` | 给所有群成员推 `UpdateGroup` |
-| `DisbandGroup(gid)` | 操作者必须是群主；入队 `ReqUpdateGroup(gid, 成员列表, None)`；从 `UserManagement` 删除群 | 给成员推 `UpdateGroup(gid, None)` |
-| `RemoveSelfFromGroup(gid)` | 群主不能直接退群（需解散）；普通成员/管理员移出自己；入队 `ReqRemoveUnitFromGroup(uid, gid, uid)` | 群成员和本人收到移除推送 |
-| `RemoveFriend(target)` | `change_friend(uid, target, false)` 双向删除；入队 `ReqRemoveFriend(uid, target)` | 给 target 推 `RemoveFriend(uid)` |
-| `IntoGroupReq(gid)` | 查 `get_group_ref(gid)`；入队 `ReqIntoGroupReq(uid, GroupRef)` | 把 `IntoGroupReq(申请人 uid, GroupRef)` 推给群主 |
-| `SureIntoGroupReq(target, gid)` | 要求当前连接用户在 `gid` 里权限为 `All`（群主）；`add_unit(gid, target)`；入队 `ReqUpdateGroup(gid, 成员列表, Some(GroupHeader))` | 给所有群成员推 `UpdateGroup` |
+| 请求                                         | 服务端校验与处理                                                                                                                          | 后续推送                                                               |
+| -------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| `Send(target, msg)`                        | 用连接 `uid` 查出真实 `UserRef` 覆盖 `sender`；群消息额外用 `get_unit(gid, uid)` 校验成员身份；入队 `ReqCIMessage::Send`        | 私聊推给目标；群聊 fan-out 给全体成员（含发送方）                      |
+| `AddFriendReq(target)`                     | 在 `invite_friend_token_map` 查找/创建无序请求对，复用或生成 token；入队 `ReqAddFriend(uid, target, token)`                           | 给 `target` 推 `AddFriendReq(发起人 uid, token)`                   |
+| `SureFriendReq(requester, token)`          | 查待处理请求对并比对 token；`change_friend` 双向加好友；入队 `ReqSureFriend`；成功后删除 pending 记录                                 | 给请求发起人推 `SureFriendReq(接受者 uid)`                           |
+| `InviteGroupReq(invitee, gid)`             | 群存在；邀请人是群成员；被邀请人不在群；按 `(gid, invitee)` 复用/生成 token；入队 `ReqInviteGroup`                                    | 给 `invitee` 推 `InviteGroupReq(邀请人 uid, GroupRef, token)`      |
+| `SureGroupReq(gid, token)`                 | 查 `(gid, uid)` 的 token 并比对；`add_unit(gid, uid)`；入队 `ReqSureGroup(uid, gid)`；删除 token                                    | 通过 `group_send` 给群内所有成员推 `SureGroupReq(新成员 uid, gid)` |
+| `RemoveUnitFromGroup(target, gid)`         | 目标不能是自己；操作者不能是普通成员；操作者权限必须严格高于目标；`remove_unit_from_group`；入队 `ReqRemoveUnitFromGroup`             | 推给群成员和被移除者，客户端更新群/成员状态                            |
+| `SetGroupUnitPermission(gid, target, per)` | 操作者和目标都在群内；目标不是群主；操作者不是普通成员；修改权限；入队 `ReqUpdateGroup(gid, 成员列表, Some(GroupHeader))`               | 给所有群成员推 `UpdateGroup`                                         |
+| `DisbandGroup(gid)`                        | 操作者必须是群主；入队 `ReqUpdateGroup(gid, 成员列表, None)`；从 `UserManagement` 删除群                                              | 给成员推 `UpdateGroup(gid, None)`                                    |
+| `RemoveSelfFromGroup(gid)`                 | 群主不能直接退群（需解散）；普通成员/管理员移出自己；入队 `ReqRemoveUnitFromGroup(uid, gid, uid)`                                       | 群成员和本人收到移除推送                                               |
+| `RemoveFriend(target)`                     | `change_friend(uid, target, false)` 双向删除；入队 `ReqRemoveFriend(uid, target)`                                                     | 给 target 推 `RemoveFriend(uid)`                                     |
+| `IntoGroupReq(gid)`                        | 查 `get_group_ref(gid)`；入队 `ReqIntoGroupReq(uid, GroupRef)`                                                                        | 把 `IntoGroupReq(申请人 uid, GroupRef)` 推给群主                     |
+| `SureIntoGroupReq(target, gid)`            | 要求当前连接用户在 `gid` 里权限为 `All`（群主）；`add_unit(gid, target)`；入队 `ReqUpdateGroup(gid, 成员列表, Some(GroupHeader))` | 给所有群成员推 `UpdateGroup`                                         |
 
 > 注：`GetServerState\n` 这个调试命令不经过 `NReq` 解析，它走的是 `handling_request` 的特殊分支。
 
@@ -608,17 +607,17 @@ sequenceDiagram
 
 R3Client 是当前唯一的客户端，使用 CPUI 0.5.0 编写。
 
-| 文件 | 职责 |
-| --- | --- |
-| `main.rs` | 应用入口；在 `Login` / `Main` 两个视图间切换；读取命令行传入的服务端地址 |
-| `login_view.rs` | 注册/登录界面、`ConversionBoost` / `ConversionSendStream` 握手、失败重试 |
-| `alert.rs` | 通用提示对话框和登录应答解析 |
-| `main_view.rs` | 主界面骨架、侧栏、`sync` 推送线程、`ActionR3` 分发 |
-| `tool.rs` | 公共 UI 组件（卡片、气泡、头像）、`ActionR3`、本地会话记录、头像配色 |
-| `chat_view.rs` | 私聊页面 |
-| `group_view.rs` | 群组页面：群聊、建群、邀请、群信息与成员权限 |
-| `search_view.rs` | 用户/群组搜索页 |
-| `request_view.rs` | 统一请求页：好友申请、群邀请、入群申请卡片 |
+| 文件                | 职责                                                                         |
+| ------------------- | ---------------------------------------------------------------------------- |
+| `main.rs`         | 应用入口；在 `Login` / `Main` 两个视图间切换；读取命令行传入的服务端地址 |
+| `login_view.rs`   | 注册/登录界面、`ConversionBoost` / `ConversionSendStream` 握手、失败重试 |
+| `alert.rs`        | 通用提示对话框和登录应答解析                                                 |
+| `main_view.rs`    | 主界面骨架、侧栏、`sync` 推送线程、`ActionR3` 分发                       |
+| `tool.rs`         | 公共 UI 组件（卡片、气泡、头像）、`ActionR3`、本地会话记录、头像配色       |
+| `chat_view.rs`    | 私聊页面                                                                     |
+| `group_view.rs`   | 群组页面：群聊、建群、邀请、群信息与成员权限                                 |
+| `search_view.rs`  | 用户/群组搜索页                                                              |
+| `request_view.rs` | 统一请求页：好友申请、群邀请、入群申请卡片                                   |
 
 **界面结构**：
 

@@ -1,16 +1,29 @@
 use std::collections::HashMap;
 
-use Message::{GroupHeader, GroupId, GroupPermission, GroupRef, GroupUnit, GroupUserAddress, ReturnNLoginReq, UserFriendReq, UserId, UserInfo, UserRef};
+use Message::{GroupHeader, GroupId, GroupPermission, GroupRef, GroupUnit, ReturnNLoginReq, UserFriendReq, UserId, UserInfo, UserRef};
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Deserialize, Serialize, Clone)]
 pub struct UserManagement {
     user: HashMap<UserId, UserInfo>,
     group: HashMap<GroupId, GroupHeader>,
     next_user_id: u64,
     next_group_id: u64,
-    pub invite_group_token_map: HashMap<GroupUserAddress, String>,
+    pub invite_group_token_map: HashMap<String, String>,
     pub invite_friend_token_map: Vec<UserFriendReq>
+}
+
+impl Default for UserManagement {
+    fn default() -> Self {
+        Self {
+            user: HashMap::new(),
+            group: HashMap::new(),
+            next_user_id: 1,
+            next_group_id: 1,
+            invite_friend_token_map: Vec::new(),
+            invite_group_token_map: HashMap::new()
+        }
+    }
 }
 
 impl UserManagement {

@@ -42,7 +42,7 @@ impl Default for Login {
             name: String::new(),
             password: String::new(),
             state: LoginState::Login,
-            alert: CustomAlert::new(),
+            alert: CustomAlert::new("LSMSG".to_string()),
             user: UserInfo::default(),
             token: String::new()
         }
@@ -59,7 +59,7 @@ impl Login {
             name: String::new(),
             password: String::new(),
             state: LoginState::Login,
-            alert: CustomAlert::new(),
+            alert: CustomAlert::new("LSMSG".to_string()),
             user: UserInfo::default(),
             token: String::new()
         }

@@ -1,5 +1,6 @@
 use Message::{GroupRef, MiniUser, UserRef};
 use cpui::{Color, IconName};
+use serde::{Deserialize, Serialize};
 
 use crate::tool::{ActionR3, avatar_color, avatar_group_color, avatar_name_with_size, muted_row};
 
@@ -7,7 +8,8 @@ pub fn friend_req_card(ui: &mut cpui::Ui<'_>, user_mini: &impl MiniUser, token: 
 	let muted = muted_row(&ui.theme());
 	return ui.container(muted).bg_muted().w_fill().p(12).gap(4).children(|ui| {
 		return ui.row().w_fill().gap(4).children(|ui| {
-			ui.avatar(&user_mini.get_name()).large().bg(avatar_color(user_mini, colors));
+			let fcolor = ui.theme().foreground;
+			ui.avatar(&user_mini.get_name()).large().bg(avatar_color(user_mini, colors)).text_color(fcolor);
 			ui.column().w_fill().gap_y(4).children(|ui| {
 				avatar_name_with_size(ui, &user_mini.get_name(), 24);
 				ui.text(format_args!("UID: {} · 请求添加你为好友", user_mini.get_uid())).muted();
@@ -28,7 +30,8 @@ pub fn group_invite_card(ui: &mut cpui::Ui<'_>, user_ref: &UserRef, group_ref: &
 	let muted = muted_row(&ui.theme());
 	return ui.container(muted).bg_muted().w_fill().p(12).gap(4).children(|ui| {
 		return ui.row().w_fill().gap(4).children(|ui| {
-			ui.avatar(&group_ref.name).large().bg(avatar_group_color(group_ref, colors));
+			let fcolor = ui.theme().foreground;
+			ui.avatar(&group_ref.name).large().bg(avatar_group_color(group_ref, colors)).text_color(fcolor);
 			ui.column().w_fill().gap_y(4).children(|ui| {
 				avatar_name_with_size(ui, &group_ref.name, 24);
 				ui.text(format_args!("GID: {} · {}邀请你进入该群聊", group_ref.id, user_ref.get_name())).muted();
@@ -49,7 +52,8 @@ pub fn group_into_card(ui: &mut cpui::Ui<'_>, user_ref: &UserRef, group_ref: &Gr
 	let muted = muted_row(&ui.theme());
 	return ui.container(muted).bg_muted().w_fill().p(12).gap(4).children(|ui| {
 		return ui.row().w_fill().gap(4).children(|ui| {
-			ui.avatar(&group_ref.name).large().bg(avatar_group_color(group_ref, colors));
+			let fcolor = ui.theme().foreground;
+			ui.avatar(&group_ref.name).large().bg(avatar_group_color(group_ref, colors)).text_color(fcolor);
 			ui.column().w_fill().gap_y(4).children(|ui| {
 				avatar_name_with_size(ui, &group_ref.name, 24);
 				ui.text(format_args!("UID: {} · 请求加入群聊: {}", user_ref.uid, group_ref.name)).muted();
@@ -66,7 +70,7 @@ pub fn group_into_card(ui: &mut cpui::Ui<'_>, user_ref: &UserRef, group_ref: &Gr
 	});
 }
 
-#[derive(Debug)]
+#[derive(Debug, Deserialize, Serialize, Clone)]
 pub enum RequestType {
 	Friend(UserRef, String),
 	Group(GroupRef, UserRef, String),
@@ -112,7 +116,7 @@ impl PartialEq for RequestType {
 	}
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default, Deserialize, Serialize, Clone)]
 pub struct RequestWaitList {
 	wait: Vec<RequestType>
 }

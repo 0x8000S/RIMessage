@@ -9,7 +9,8 @@ use crate::tool::{ActionR3, RecordManagement, avatar_color, avatar_name, chat_gr
 pub fn user_choose_card(ui: &mut cpui::Ui<'_>, user: &impl MiniUser, click: bool, colors: &Vec<Color>) -> bool {
 	let t = ui.theme();
 	let (_, con)= ui.row().when(click, |b| b.bg_muted()).rounded_tl_md().rounded_bl_md().rounded_tr_md().rounded_br_md().w_fill().p(4).gap(4).hover(|s| s.bg(t.muted)).children_with_response(|ui| {
-		ui.avatar(&user.get_name()).large().bg(avatar_color(user, colors));
+		let fcolor = ui.theme().foreground;
+		ui.avatar(&user.get_name()).large().bg(avatar_color(user, colors)).text_color(fcolor);
 		ui.column().w_fill().gap_y(4).children(|ui| {
 			avatar_name(ui, &user.get_name());
 			ui.text(format_args!("UID: {}", user.get_uid())).muted();

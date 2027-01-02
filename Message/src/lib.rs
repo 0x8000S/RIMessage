@@ -1,5 +1,5 @@
 use std::error::Error;
-use std::fmt::{Display, Formatter, Debug};
+use std::fmt::{Debug, Display, Formatter, format};
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpStream;
 // use std::sync::s
@@ -7,9 +7,23 @@ use serde::{Deserialize, Serialize};
 
 pub type GroupId = u64;
 pub type UserId = u64;
-pub type GroupUserAddress = (GroupId, UserId);
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Deserialize, Serialize, Clone, PartialEq, Eq)]
+pub struct GroupUserAddress {
+    gid: GroupId, 
+    uid: UserId
+}
+
+impl GroupUserAddress {
+    pub fn to_string(gid: GroupId, uid: UserId) -> String {
+        format!("{}-{}", gid, uid)
+    }
+    pub fn to_tag(&self) -> String {
+        format!("{}-{}", self.gid, self.uid)
+    }
+}
+
+#[derive(Debug, Deserialize, Serialize, Clone)]
 pub struct UserFriendReq {
     pub a: UserId,
     pub b: UserId,

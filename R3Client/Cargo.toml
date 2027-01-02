@@ -5,6 +5,7 @@ edition = "2024"
 
 [dependencies]
 Message = { path = "../Message" }
+confy = { version = "2", default-features = false, features = ["ron_conf"] }
 cpui = "0.5.0"
 serde = "1.0.230"
 serde_json = "1.0.157"

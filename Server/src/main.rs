@@ -1,20 +1,25 @@
 mod user;
 mod connect_instance;
+mod config;
+use std::error::Error;
+use std::io::{Write, stderr};
 use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
-use std::thread;
+use std::{env, thread};
 use std::thread::sleep;
 use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use user::UserManagement;
 use Message::{LoginReqState, LoginRequest, ReturnNLoginReq, UserRef, receive, send};
+use crate::config::{RIMSConfig, load_config_file, load_data};
 use crate::connect_instance::{ConnectBallRef, ObserveConnectionInstanceRef, ObserverPool, OnlinePool};
 
 struct Server {
     online_pool: Arc<Mutex<OnlinePool>>,
     usm: Arc<Mutex<UserManagement>>,
     tcp_listener: TcpListener,
-    observer_pool: Arc<Mutex<ObserverPool>>
+    observer_pool: Arc<Mutex<ObserverPool>>,
+    config: RIMSConfig
 }
 
 #[derive(Deserialize, Serialize)]
@@ -33,14 +38,25 @@ struct ServerFA {
 }
 
 impl Server {
-    fn new() -> Self {
-        let usm = Arc::new(Mutex::new(UserManagement::new()));
-        Self {
-            online_pool: Arc::new(Mutex::new(OnlinePool::new(usm.clone()))),
+    fn new() -> Result<Self, Box<dyn Error>> {
+        let data = match load_data() {
+            Ok(d) => d,
+            Err(e) => return Err(Box::new(e))
+        };
+        let config = match load_config_file() {
+            Ok(c) => c,
+            Err(e) => return Err(e)
+        };
+        let usm = Arc::new(Mutex::new(data.usm));
+        let address = format!("{}:{}", config.ip_address, config.port);
+        println!("监听: {address}");
+        Ok(Self {
+            online_pool: Arc::new(Mutex::new(OnlinePool::new(usm.clone(), Arc::new(Mutex::new(data.oflp)), &config))),
             usm,
-            tcp_listener: TcpListener::bind("0.0.0.0:7878").unwrap(),
-            observer_pool: Arc::new(Mutex::new(ObserverPool::new()))
-        }
+            tcp_listener: TcpListener::bind(address).unwrap(),
+            observer_pool: Arc::new(Mutex::new(ObserverPool::new())),
+            config
+        })
     }
     fn listener(&mut self) {
         let opc = self.observer_pool.clone();
@@ -146,6 +162,24 @@ impl Server {
 }
 
 fn main() {
-    let mut sver = Server::new();
+    let arg:Vec<_> = env::args().collect();
+    if arg.len() == 2 {
+        if arg[1] == "init" {
+            match load_config_file() {
+                Ok(_) => {},
+                Err(e) => {
+                    println!("Init失败: {e}");
+                    return;
+                }
+            }
+        }
+    }
+    let mut sver = match Server::new() {
+        Ok(s) => s,
+        Err(e) => {
+            stderr().write(&format!("错误: {}\n启动失败", e).into_bytes()).unwrap();
+            return;
+        }
+    };
     sver.listener();
 }

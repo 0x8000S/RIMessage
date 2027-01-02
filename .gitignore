@@ -1,2 +1,5 @@
 /.idea
 target/
+RIMSData.json
+TSD.tmp
+RIMSConfig.json

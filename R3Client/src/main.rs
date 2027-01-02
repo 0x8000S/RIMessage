@@ -1,6 +1,6 @@
 use cpui::{App, Options, Theme};
 
-use crate::tool::get_accent;
+use crate::{alert::CustomAlert, tool::{DataUnion, get_accent, load_data, save_data}};
 
 mod login_view;
 mod alert;
@@ -10,6 +10,7 @@ mod search_view;
 mod request_view;
 mod chat_view;
 mod group_view;
+mod setting;
 
 enum View {
     Login,
@@ -19,7 +20,8 @@ enum View {
 struct R3Client {
     view: View,
     login: Option<login_view::Login>,
-    main: Option<main_view::Main>
+    main: Option<main_view::Main>,
+    msg: CustomAlert
 }
 
 impl Default for R3Client {
@@ -29,13 +31,15 @@ impl Default for R3Client {
             Self {
                 view: View::Login,
                 login: Some(login_view::Login::new(args[1].clone())),
-                main: None
+                main: None,
+                msg: CustomAlert::new("TVMSG".to_string())
             }
         } else {
             Self {
                 view: View::Login,
                 login: Some(login_view::Login::default()),
-                main: None
+                main: None,
+                msg: CustomAlert::new("TVMSG".to_string())
             }
         }
     }
@@ -52,7 +56,20 @@ impl App for R3Client {
                     if v.ui(ui) {
                         let mut lg = self.login.take();
                         if let Some(l) = &mut lg {
-                            self.main = Some(main_view::Main::new(l.req.try_clone().unwrap(), l.push.take().unwrap(), l.user.clone()));
+                            let uid = l.user.uid;
+                            let mainv = main_view::Main::new(l.req.try_clone().unwrap(), l.push.take().unwrap(), l.user.clone());
+                            let data = match load_data(uid) {
+                                Ok(d) => d,
+                                Err(e) => {
+                                    self.msg.show("读取用户数据文件失败".to_string(), format_args!("读取用户: {uid} 数据失败,改用默认数据\n{e}").to_string(), ui);
+                                    DataUnion::default()
+                                }
+                            };
+                            *mainv.record.lock().unwrap() = data.record;
+                            *mainv.req_wait_list.lock().unwrap() = data.req_wait_list;
+                            *mainv.save_time.lock().unwrap() = data.save_time;
+                            *mainv.custom_theme.lock().unwrap() = data.theme;
+                            self.main = Some(mainv);
                             self.view = View::Main;
                         }
                     }
@@ -64,6 +81,19 @@ impl App for R3Client {
                 }
             }
         }
+        self.msg.definition(ui);
+    }
+    fn close_requested(&mut self, _window: cpui::Window) -> bool {
+        if let Some(view) = &self.main {
+            let uid = view.user.lock().unwrap().uid;
+            let record = &*view.record.lock().unwrap();
+            let req_wait_list = &*&view.req_wait_list.lock().unwrap();
+            let save_time = &*view.save_time.lock().unwrap();
+            let custom_theme = &*view.custom_theme.lock().unwrap();
+            let _ = save_data(uid, record, req_wait_list, save_time, custom_theme);
+        }    
+        true
+
     }
 }
 

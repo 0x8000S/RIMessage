@@ -1,16 +1,17 @@
-use std::{io::{BufRead, BufReader}, net::TcpStream, sync::{Arc, Mutex}, thread};
+use std::{io::{BufRead, BufReader}, net::TcpStream, sync::{Arc, Mutex}, thread::{self, sleep}, time::Duration};
 
 use Message::{FromAddress, GroupId, GroupMember, GroupRef, IsFriend, NPushStream, NReq, NReqSigle, NReturnReq, TargetAddress, UserInfo, UserRef, get_group_member, get_group_ref, get_user_ref, is_friend, send, send_receive};
-use cpui::{Color, IconName};
+use cpui::{Color, IconName, Theme};
 
-use crate::{chat_view::Chat, group_view::Group, request_view::{Request, RequestType, RequestWaitList}, search_view::Search, tool::{ActionR3, RecordManagement, avatar_color, avatar_name, notice_badge_stack}};
+use crate::{alert::CustomAlert, chat_view::Chat, group_view::Group, request_view::{Request, RequestType, RequestWaitList}, search_view::Search, setting::Setting, tool::{ActionR3, CustomTheme, RecordManagement, ThemeMode, avatar_color, avatar_name, get_accent, notice_badge_stack, save_data}};
 
 #[derive(PartialEq, Eq)]
 enum MainViewSubView {
 	Chat,
 	Group,
 	Find,
-	Request
+	Request,
+	Setting
 }
 
 
@@ -23,11 +24,17 @@ pub struct Main {
 	profile_color: Vec<Color>,
 	search_view: Search,
 	sync_thread: bool,
-	req_wait_list: Arc<Mutex<RequestWaitList>>,
+	pub req_wait_list: Arc<Mutex<RequestWaitList>>,
 	request_view: Request,
-	record: Arc<Mutex<RecordManagement>>,
+	pub record: Arc<Mutex<RecordManagement>>,
 	chat_view: Chat,
-	group_view: Group
+	group_view: Group,
+	pub save_time: Arc<Mutex<Duration>>,
+	save_error_msg: Arc<Mutex<CustomAlert>>,
+	setting_view: Setting,
+	pub custom_theme: Arc<Mutex<CustomTheme>>,
+	def_accent: Color,
+	profile_color_dark: Vec<Color>
 }
 
 impl Main {
@@ -51,7 +58,20 @@ impl Main {
 			request_view: Request::new(),
 			record: Arc::new(Mutex::new(RecordManagement::new())),
 			chat_view: Chat::new(),
-			group_view: Group::new()
+			group_view: Group::new(),
+			save_time: Arc::new(Mutex::new(Duration::from_mins(1))),
+			save_error_msg: Arc::new(Mutex::new(CustomAlert::new("SaveError".to_string()))),
+			setting_view: Setting::new(),
+			custom_theme: Arc::new(Mutex::new(CustomTheme::default())),
+			def_accent: Color::hex(0xFFFFFF),
+			profile_color_dark: vec![
+				Color::hex(0x705454),
+				Color::hex(0x70625a),
+				Color::hex(0x656a5e),
+				Color::hex(0x546862),
+				Color::hex(0x5a5d6a),
+				Color::hex(0x6d6d70),
+			],
 		}
 	}
 	pub fn sync(ui: &mut cpui::Ui<'_>, mut req: TcpStream, push: TcpStream, user: Arc<Mutex<UserInfo>>, wait_list: Arc<Mutex<RequestWaitList>>, record: Arc<Mutex<RecordManagement>>, chat_down: Arc<Mutex<bool>>, chat_with: Arc<Mutex<UserRef>>, group_with: Arc<Mutex<GroupRef>>, group_member: Arc<Mutex<GroupMember>>, group_down: Arc<Mutex<bool>>) {
@@ -205,9 +225,66 @@ impl Main {
 			}
 		}
 		if !self.sync_thread {
+			match get_accent() {
+				Some(c) => self.def_accent = c,
+				None => self.def_accent = ui.theme().accent
+			}
 			Self::sync(ui, self.req.try_clone().unwrap(), self.push.take().unwrap(), self.user.clone(), self.req_wait_list.clone(), self.record.clone(), self.chat_view.user_msg_down.clone(), self.chat_view.chat_with.clone(), self.group_view.chat_with.clone(), self.group_view.member.clone(), self.group_view.user_msg_down.clone());
 			self.sync_thread = true;
+			let record_c = self.record.clone();
+			let req_wait_list_c = self.req_wait_list.clone();
+			let save_time_c = self.save_time.clone();
+			let uid = self.user.lock().unwrap().uid;
+			let save_error_c = self.save_error_msg.clone();
+			let theme_c = self.custom_theme.clone();
+			thread::spawn(move || {
+				let ins = *save_time_c.lock().unwrap();
+				loop {
+					if let Err(e) = save_data(uid, &*record_c.lock().unwrap(), &*req_wait_list_c.lock().unwrap(), &*save_time_c.lock().unwrap(), &*theme_c.lock().unwrap()) {
+						save_error_c.lock().unwrap().show_without_ui("用户数据保存失败".to_string(), format_args!("{e}").to_string());
+					}
+					sleep(ins);
+				}
+			});
 		}
+		let theme_mode = &self.custom_theme.lock().unwrap().mode.clone();
+		let theme_accent = &self.custom_theme.lock().unwrap().accent.clone();
+		match theme_mode {
+			ThemeMode::Auto => {
+				let accent = {
+					if let Some(c) = theme_accent {
+						c.to_color()
+					} else {
+						self.def_accent
+					}
+				};
+				let ltheme = Theme::light().with_accent(accent);
+				let dtheme = Theme::dark().with_accent(accent);
+				ui.set_themes(
+					ltheme,
+					dtheme
+				);
+			}
+			ThemeMode::Light => {
+				if let Some(c) = theme_accent {
+					ui.set_theme(Theme::light().with_accent(c.to_color()));
+				} else {
+					ui.set_theme(Theme::light().with_accent(self.def_accent));
+				}
+			}
+			ThemeMode::Dark => {
+				if let Some(c) = theme_accent {
+					ui.set_theme(Theme::dark().with_accent(c.to_color()));
+				} else {
+					ui.set_theme(Theme::dark().with_accent(self.def_accent));
+				}
+			}
+		}
+		let palette = if ui.theme().is_dark() {
+			self.profile_color_dark.clone()
+		} else {
+			self.profile_color.clone()
+		};
 		ui.row().fill().children(|ui| {
 			ui.column().w(120).h_fill().p(4).gap(4).bordered().rounded_tr_md().rounded_br_md().children(|ui| {
 				ui.sidebar_label("R3Client");
@@ -227,36 +304,42 @@ impl Main {
 					let count = self.req_wait_list.lock().unwrap().get_len();
 					notice_badge_stack(ui, count);
 				});
+				ui.sidebar_item(&mut self.sub_view, MainViewSubView::Setting, "设置").icon(IconName::Settings);
 				ui.spacer();
 				ui.row().gap(4).children(|ui| {
 					// let user = self.user.lock().unwrap();
-					let color = avatar_color(&*self.user.lock().unwrap(), &self.profile_color);
+					let color = avatar_color(&*self.user.lock().unwrap(), &palette);
 					// let name = &user.name.clone();
-					ui.avatar(&self.user.lock().unwrap().name).bg(color);
+					let fcolor = ui.theme().foreground;
+					ui.avatar(&self.user.lock().unwrap().name).bg(color).text_color(fcolor);
 					avatar_name(ui, &self.user.lock().unwrap().name);
 				});
 			});
 			match &self.sub_view {
 				MainViewSubView::Chat => {
 					*self.chat_view.user_msg_down.lock().unwrap() = true;
-					let msg = self.chat_view.ui(ui, &*self.user.lock().unwrap(), &*self.record.lock().unwrap(),&self.profile_color);
+					let msg = self.chat_view.ui(ui, &*self.user.lock().unwrap(), &*self.record.lock().unwrap(),&palette);
 					self.action_exec(msg);
 				}
 				MainViewSubView::Group => {
 					*self.group_view.user_msg_down.lock().unwrap() = true;
-					let msg = self.group_view.ui(ui, &*self.user.lock().unwrap(), &*self.record.lock().unwrap(), &self.profile_color);
+					let msg = self.group_view.ui(ui, &*self.user.lock().unwrap(), &*self.record.lock().unwrap(), &palette);
 					self.action_exec(msg);
 				}
 				MainViewSubView::Find => {
-					let msg = self.search_view.ui(ui, &self.user.lock().unwrap(), &self.profile_color);
+					let msg = self.search_view.ui(ui, &self.user.lock().unwrap(), &palette);
 					self.action_exec(msg);
 				},
 				MainViewSubView::Request => {
-					let msg = self.request_view.ui(ui, &*self.req_wait_list.lock().unwrap(), &self.profile_color);
+					let msg = self.request_view.ui(ui, &*self.req_wait_list.lock().unwrap(), &palette);
 					self.action_exec(msg);
 				},
+				MainViewSubView::Setting => {
+					self.setting_view.ui(ui, self.save_time.clone(), self.custom_theme.clone());
+				}
 			}
 		});
+		self.save_error_msg.lock().unwrap().definition_without_ui(ui);
 		// ui.title(format_args!("Hello! {}", self.user.name));
 	}
 	fn action_exec(&mut self, msg: ActionR3) {

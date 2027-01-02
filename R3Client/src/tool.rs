@@ -1,9 +1,84 @@
-use std::collections::HashMap;
+use std::{collections::HashMap, error::Error, time::Duration};
 
 use Message::{ChatMessage, GroupId, GroupPermission, GroupRef, GroupUnit, IsFriend, MiniUser, TargetAddress, UserId, UserInfo, UserRef, is_friend};
 use cpui::{Color, IconName, Length, Style, Theme};
+use serde::{Deserialize, Serialize};
 
-#[derive(Debug)]
+use crate::request_view::RequestWaitList;
+
+#[derive(Serialize, Deserialize, Default, Debug, Clone, PartialEq)]
+pub enum ThemeMode {
+	#[default]
+	Auto,
+	Light,
+	Dark
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct RColor {
+	r: f32,
+	g: f32,
+	b: f32,
+	a: f32
+}
+
+impl RColor {
+	pub fn to_color(&self) -> Color {
+		Color {
+			r: self.r,
+			g: self.g,
+			b: self.b,
+			a: self.a
+		}
+	}
+	pub fn from_color(c: Color) -> RColor {
+		RColor { r: c.r, g: c.g, b: c.b, a: c.a }
+	}
+}
+
+#[derive(Serialize, Deserialize, Default, Debug, Clone)]
+pub struct CustomTheme {
+	pub mode: ThemeMode,
+	pub accent: Option<RColor>
+}
+
+pub fn save_data(uid: UserId, record: &RecordManagement, req_wait_list: &RequestWaitList, save_time: &Duration, theme: &CustomTheme) -> Result<(), Box<dyn Error>> {
+	let data = DataUnion::new(record.clone(), req_wait_list.clone(), save_time.clone(), theme.clone());
+	confy::store("R3Client", Some(format!("R3CUDF-{uid}").as_str()), data)?;
+	Ok(())
+}
+
+pub fn load_data(uid: UserId) -> Result<DataUnion, Box<dyn Error>> {
+	let data: DataUnion = confy::load("R3Client", Some(format!("R3CUDF-{uid}").as_str()))?;
+	Ok(data)
+}
+
+#[derive(Debug, Serialize, Deserialize, Default, Clone)]
+pub struct DataUnion {
+	pub record: RecordManagement,
+	pub req_wait_list: RequestWaitList,
+	#[serde(default = "default_save_time")]
+	pub save_time: Duration,
+	#[serde(default)]
+	pub theme: CustomTheme
+}
+
+fn default_save_time() -> Duration { 
+	Duration::from_mins(1)
+}
+
+impl DataUnion {
+	pub fn new(record: RecordManagement, req_wait_list: RequestWaitList, save_time: Duration, theme: CustomTheme) -> Self {
+		Self {
+			record,
+			req_wait_list,
+			save_time: save_time,
+			theme
+		}
+	}
+}
+
+#[derive(Debug, Serialize, Deserialize, Default, Clone)]
 pub struct RecordManagement {
 	tap: HashMap<UserId, Vec<ChatMessage>>,
 	group: HashMap<GroupId, Vec<ChatMessage>>,
@@ -162,7 +237,8 @@ pub fn chat_message_ui(ui: &mut cpui::Ui<'_>, msg: &ChatMessage, is_self: bool, 
 pub fn chat_group_card(ui: &mut cpui::Ui<'_>, group_ref: &GroupRef, click: bool, count: usize, colors: &Vec<Color>) -> bool {
 	let t = ui.theme();
 	let (_, con)= ui.row().when(click, |b| b.bg_muted()).rounded_tl_md().rounded_bl_md().rounded_tr_md().rounded_br_md().w_fill().p(4).gap(4).hover(|s| s.bg(t.muted)).children_with_response(|ui| {
-		ui.avatar(&group_ref.name).large().bg(avatar_group_color(group_ref, colors));
+		let fcolor = ui.theme().foreground;
+		ui.avatar(&group_ref.name).large().bg(avatar_group_color(group_ref, colors)).text_color(fcolor);
 		ui.column().w_fill().gap_y(4).children(|ui| {
 			avatar_name(ui, &group_ref.name);
 			ui.text(format_args!("{} 位成员", group_ref.user.len())).muted();
@@ -179,7 +255,8 @@ pub fn group_user_card(ui: &mut cpui::Ui<'_>, gid: GroupId, group_user: &GroupUn
 	let mut msg = ActionR3::None;
 	let t = ui.theme();
 	ui.row().rounded_tl_md().rounded_bl_md().rounded_tr_md().rounded_br_md().w_fill().p(4).gap(4).hover(|s| s.bg(t.muted)).children(|ui| {
-		ui.avatar(&group_user.user.get_name()).large().bg(avatar_color(&group_user.user, colors));
+		let fcolor = ui.theme().foreground;
+		ui.avatar(&group_user.user.get_name()).large().bg(avatar_color(&group_user.user, colors)).text_color(fcolor);
 		ui.column().w_fill().gap_y(4).children(|ui| {
 			avatar_name(ui, &group_user.user.get_name());
 			ui.text(format_args!("UID: {}", group_user.user.get_uid())).muted();
@@ -233,7 +310,8 @@ pub fn group_user_card(ui: &mut cpui::Ui<'_>, gid: GroupId, group_user: &GroupUn
 pub fn chat_card(ui: &mut cpui::Ui<'_>, user_mimi: &impl MiniUser, click: bool, count: usize, colors: &Vec<Color>) -> bool {
 	let t = ui.theme();
 	let (_, con)= ui.row().when(click, |b| b.bg_muted()).rounded_tl_md().rounded_bl_md().rounded_tr_md().rounded_br_md().w_fill().p(4).gap(4).hover(|s| s.bg(t.muted)).children_with_response(|ui| {
-		ui.avatar(&user_mimi.get_name()).large().bg(avatar_color(user_mimi, colors));
+		let fcolor = ui.theme().foreground;
+		ui.avatar(&user_mimi.get_name()).large().bg(avatar_color(user_mimi, colors)).text_color(fcolor);
 		ui.column().w_fill().gap_y(4).children(|ui| {
 			avatar_name(ui, &user_mimi.get_name());
 			ui.text(format_args!("UID: {}", user_mimi.get_uid())).muted();
@@ -248,7 +326,8 @@ pub fn chat_card(ui: &mut cpui::Ui<'_>, user_mimi: &impl MiniUser, click: bool, 
 
 pub fn group_card(ui: &mut cpui::Ui<'_>, group_ref: &GroupRef, user: &UserInfo, colors: &Vec<Color>) -> ActionR3 {
 	ui.card().w(280).h(240).p(32).gap(8).bg_muted().center().children(|ui| {
-		ui.avatar(&group_ref.name).large().bg(avatar_group_color(group_ref, colors));
+		let fcolor = ui.theme().foreground;
+		ui.avatar(&group_ref.name).large().bg(avatar_group_color(group_ref, colors)).text_color(fcolor);
 		avatar_name_with_size(ui, &group_ref.name, 24);
 		ui.text(format_args!("GID: {}", group_ref.id)).muted();
 		if user.exist_group(group_ref.id) {
@@ -266,7 +345,8 @@ pub fn group_card(ui: &mut cpui::Ui<'_>, group_ref: &GroupRef, user: &UserInfo, 
 
 pub fn user_card(ui: &mut cpui::Ui<'_>, user_mimi: &impl MiniUser, other: &impl MiniUser, colors: &Vec<Color>) -> ActionR3 {
 	ui.card().w(280).h(240).p(32).gap(8).bg_muted().center().children(|ui| {
-		ui.avatar(other.get_name()).large().bg(avatar_color(other, colors));
+		let fcolor = ui.theme().foreground;
+		ui.avatar(other.get_name()).large().bg(avatar_color(other, colors)).text_color(fcolor);
 		avatar_name_with_size(ui, &other.get_name(), 24);
 		ui.text(format_args!("UID: {}", other.get_uid())).muted();
 		match is_friend(user_mimi, other.get_uid()) {
@@ -304,7 +384,8 @@ pub fn avatar_color(user_mimi: &impl MiniUser, colors: &Vec<Color>) -> Color {
 }
 
 pub fn avatar_nor(ui: &mut cpui::Ui<'_>, user_mimi: &impl MiniUser, colors: &Vec<Color>) {
-	ui.avatar(user_mimi.get_name()).bg(avatar_color(user_mimi, colors));
+	let fcolor = ui.theme().foreground;
+	ui.avatar(user_mimi.get_name()).bg(avatar_color(user_mimi, colors)).text_color(fcolor);
 }
 
 pub fn avatar_name_with_size(ui: &mut cpui::Ui<'_>, name: &String, text_size: impl Length) {

@@ -271,3 +271,17 @@ pub fn avatar_name_muted(ui: &mut cpui::Ui<'_>, name: &String) {
 pub fn avatar_name(ui: &mut cpui::Ui<'_>, name: &String) {
 	ui.text(name).font_bold().truncate().tooltip(name);
 }
+
+pub fn get_accent() -> Option<Color> {
+	if let Ok(theme) = system_theme::SystemTheme::new() {
+		if let Ok(accent) = theme.get_accent() {
+			return Some(Color {
+				r: accent.red,
+				g: accent.green,
+				b: accent.blue,
+				a: 1.0
+			})
+		}
+	}
+	None
+}

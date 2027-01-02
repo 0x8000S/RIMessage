@@ -1,4 +1,6 @@
-use cpui::{App, Options};
+use cpui::{App, Options, Theme};
+
+use crate::tool::get_accent;
 
 mod login_view;
 mod alert;
@@ -66,5 +68,12 @@ impl App for R3Client {
 }
 
 fn main() -> Result<(), cpui::Error> {
-    cpui::run(Options::new("R3Client").size(900, 700), R3Client::default())
+    let mut opt = Options::new("R3Client").size(900, 700);
+    if let Some(accent) = get_accent() {
+        opt = opt.themes(
+            Theme::light().with_accent(accent), 
+            Theme::dark().with_accent(accent)
+        );
+    }
+    cpui::run(opt, R3Client::default())
 }
